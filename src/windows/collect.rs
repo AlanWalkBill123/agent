@@ -154,11 +154,11 @@ impl Ifaces {
     }
 
     fn counts(&self, row: &Row) -> bool {
-        if self.skip.iter().any(|n| *n == row.name) {
+        if self.skip.contains(&row.name) {
             return false;
         }
         if !self.only.is_empty() {
-            return self.only.iter().any(|n| *n == row.name);
+            return self.only.contains(&row.name);
         }
         counted_by_default(row)
     }
@@ -650,7 +650,10 @@ const DRIVE_FIXED: u32 = 3;
 /// drive letters and folder mounts it has. Removable, optical, network and RAM
 /// drives are left out, as Linux leaves out remote and pseudo filesystems;
 /// unmounted system partitions (EFI, recovery) are not counted either.
-fn volumes() -> Vec<(String, Result<(u64, u64), std::io::Error>)> {
+/// A volume's first mount path, and its `(total, used)` or why it cannot be read.
+type Volume = (String, Result<(u64, u64), std::io::Error>);
+
+fn volumes() -> Vec<Volume> {
     let mut out = Vec::new();
     let mut name = [0u16; 64];
     // SAFETY: buffers are sized as passed; the handle is closed below.
@@ -837,11 +840,10 @@ fn virtualization() -> String {
 
 fn cpuid_signature() -> Option<[u8; 12]> {
     use std::arch::x86_64::__cpuid;
-    // SAFETY: CPUID is available on every x86-64 processor.
-    if unsafe { __cpuid(1) }.ecx >> 31 == 0 {
+    if __cpuid(1).ecx >> 31 == 0 {
         return None;
     }
-    let leaf = unsafe { __cpuid(0x4000_0000) };
+    let leaf = __cpuid(0x4000_0000);
     let mut sig = [0u8; 12];
     for (chunk, reg) in sig.chunks_mut(4).zip([leaf.ebx, leaf.ecx, leaf.edx]) {
         chunk.copy_from_slice(&reg.to_le_bytes());
