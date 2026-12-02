@@ -62,9 +62,11 @@ Pass 'recovery 5/30/60 s, service SID, privileges limited to SeChangeNotifyPrivi
 # ---- permissions ----
 $admins = 'BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM'
 function Rights($path) { (Get-Acl $path).Access | ForEach-Object { [pscustomobject]@{ Who = "$($_.IdentityReference)"; Rights = "$($_.FileSystemRights)"; Type = "$($_.AccessControlType)" } } }
+# Directories carry a protected DACL; the files in them inherit it, so for a
+# file only the effective entries are checked.
 function AssertOnly($path, [hashtable] $allowed) {
     $acl = Get-Acl $path
-    if (-not $acl.AreAccessRulesProtected) { Fail "$path inherits permissions" }
+    if ((Test-Path $path -PathType Container) -and -not $acl.AreAccessRulesProtected) { Fail "$path inherits permissions" }
     foreach ($r in Rights $path) {
         if ($admins -contains $r.Who) { continue }
         if (-not $allowed.ContainsKey($r.Who)) { Fail "$path grants $($r.Who) $($r.Rights)" }
