@@ -874,16 +874,17 @@ fn virtualization() -> String {
     }
 }
 
-/// What a `Microsoft Hv` signature at 0x40000000 stands for.
-///
-/// - KVM and Xen, when they offer Hyper-V's interface to a Windows guest (as
-///   clouds commonly do), move their own signature to leaf 0x40000100.
-/// - Otherwise the partition privileges (leaf 0x40000003, EBX bit 0,
-///   CreatePartitions) tell the root partition, which is a Hyper-V host or a
-///   bare machine running VBS and so bare metal for this purpose, from a
-///   guest.
-/// - A guest's firmware may still name Xen or a KVM cloud; failing that, it
-///   is Hyper-V.
+/// What a `Microsoft Hv` signature at 0x40000000 stands for, in order of
+/// evidence:
+/// 1. KVM and Xen, when they offer Hyper-V's interface to a Windows guest (as
+///    clouds commonly do), put their own signature at leaf 0x40000100.
+/// 2. Firmware strings that name a VM: Xen, the KVM clouds of AWS and Google,
+///    and "Virtual Machine", Hyper-V's own guests. This includes a VM that
+///    runs a hypervisor of its own (VBS, WSL2, Hyper-V), whose OS is then
+///    that nested hypervisor's root partition, as on GitHub's Windows runners.
+/// 3. Otherwise the root partition (leaf 0x40000003, EBX bit 0) is a Hyper-V
+///    host or a bare machine running VBS: `none`.
+/// 4. A guest of a hypervisor named by nothing else: `vm`.
 fn microsoft_signature() -> &'static str {
     let beneath = cpuid_signature(0x4000_0100).and_then(|s| signature_name(&s));
     microsoft_meaning(beneath, root_partition(), firmware_hypervisor)
@@ -894,10 +895,13 @@ fn microsoft_meaning(
     root: bool,
     firmware: impl FnOnce() -> Option<&'static str>,
 ) -> &'static str {
-    match beneath.filter(|n| *n != "hyper-v") {
+    if let Some(name) = beneath.filter(|n| *n != "hyper-v") {
+        return name;
+    }
+    match firmware() {
         Some(name) => name,
         None if root => "none",
-        None => firmware().unwrap_or("hyper-v"),
+        None => "vm",
     }
 }
 
@@ -1315,14 +1319,16 @@ mod tests {
     #[test]
     fn a_microsoft_signature_is_resolved_from_evidence() {
         // KVM or Xen offering Hyper-V's interface: their own leaf at 0x40000100 wins.
-        assert_eq!(microsoft_meaning(Some("kvm"), false, || None), "kvm");
+        assert_eq!(microsoft_meaning(Some("kvm"), true, || None), "kvm");
         assert_eq!(microsoft_meaning(Some("xen"), false, || None), "xen");
-        // The root partition: a Hyper-V host, or bare metal with VBS.
-        assert_eq!(microsoft_meaning(None, true, || Some("hyper-v")), "none");
-        // A guest: what its firmware names, else Hyper-V itself.
+        // Firmware naming a VM, also where the OS is a nested root partition
+        // (the GitHub runner: Azure VM with VBS on).
+        assert_eq!(microsoft_meaning(None, true, || Some("hyper-v")), "hyper-v");
         assert_eq!(microsoft_meaning(None, false, || Some("kvm")), "kvm");
-        assert_eq!(microsoft_meaning(None, false, || None), "hyper-v");
-        assert_eq!(microsoft_meaning(Some("hyper-v"), false, || None), "hyper-v");
+        // Nothing names a VM: a root partition is bare metal, a guest is some VM.
+        assert_eq!(microsoft_meaning(None, true, || None), "none");
+        assert_eq!(microsoft_meaning(None, false, || None), "vm");
+        assert_eq!(microsoft_meaning(Some("hyper-v"), false, || None), "vm");
     }
 
     #[test]

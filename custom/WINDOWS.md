@@ -79,7 +79,7 @@ fails on any collection error in the service's log.
 | `uptime` | `GetTickCount64` | |
 | `boot_id` | The kernel's boot GUID (`SystemBootEnvironmentInformation`), plus a digest of the counted adapters | |
 | `os` / `kernel` | Product name and release (`Windows Server 2022 Datacenter 21H2`; Windows 11 is recognised by its build) / `10.0.<build>.<UBR>` | |
-| `virt` | The CPUID hypervisor signature | Same vocabulary as Linux (kvm, hyper-v, xen, …). Clouds often give Windows guests Hyper-V's interface (`Microsoft Hv`). KVM's or Xen's own signature at leaf 0x40000100 then names the real hypervisor. Failing that, the partition privileges separate a Hyper-V host or VBS machine (`none`) from a guest. `diag` prints this evidence. Containers are not detected. |
+| `virt` | The CPUID hypervisor signature | Same vocabulary as Linux (kvm, hyper-v, xen, …). Clouds often give Windows guests Hyper-V's interface (`Microsoft Hv`). KVM's or Xen's own signature at leaf 0x40000100 then names the real hypervisor. Failing that come the firmware strings (Hyper-V's own "Virtual Machine", Xen, AWS, Google). With no evidence at all, the root partition (a Hyper-V host or a VBS machine) reads `none`, and an unnamed guest reads `vm`. `diag` prints this evidence. Containers are not detected. |
 | `ipv4` / `ipv6` | `GetAdaptersAddresses` | Public addresses first, then stable IPv6 before temporary or deprecated ones. VPN, WSL and container adapters lend no address. WARP's shared range is never reported. |
 
 ### Traffic accounting
