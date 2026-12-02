@@ -80,6 +80,8 @@ jobs:
           "sha256 $hash" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           Copy-Item $exe monitor-agent-x86_64-pc-windows-msvc.exe
           "$hash  monitor-agent-x86_64-pc-windows-msvc.exe" | Set-Content -NoNewline sha256sums.txt
+          if ((& $exe version) -notmatch '^monitor-agent (\d+\.\d+\.\d+\.\d+) ') { throw 'version' }
+          $Matches[1] | Set-Content -NoNewline version.txt
       # Accuracy, not only plausibility: a download of known size must move
       # the counted total by that much. The two simpler rules are printed
       # beside it for the record (filter rows and an SR-IOV pair inflate them).
@@ -95,9 +97,14 @@ jobs:
           }
           $file = Join-Path $env:RUNNER_TEMP 'download.bin'
           $before = Rx
-          Invoke-WebRequest -UseBasicParsing 'https://speed.cloudflare.com/__down?bytes=104857600' -OutFile $file
+          # A public release asset, fetched again and again; the bytes are summed.
+          $url = 'https://github.com/AlanWalkBill123/monitor/releases/download/custom-v1.6.0.1/monitor-hub-x86_64-unknown-linux-musl'
+          $size = 0
+          for ($i = 0; $i -lt 12; $i++) {
+            Invoke-WebRequest -UseBasicParsing $url -OutFile $file
+            $size += (Get-Item $file).Length
+          }
           $after = Rx
-          $size = (Get-Item $file).Length
           foreach ($k in 'counted', 'hardware_adapters', 'all_adapters') {
             '{0,-18} {1:n3} x the {2:n0}-byte download' -f $k, (($after[$k] - $before[$k]) / $size), $size |
               Tee-Object -Append $env:GITHUB_STEP_SUMMARY
@@ -113,4 +120,5 @@ jobs:
           path: |
             monitor-agent-x86_64-pc-windows-msvc.exe
             sha256sums.txt
+            version.txt
           retention-days: 14
