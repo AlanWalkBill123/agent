@@ -12,6 +12,18 @@ while tracking upstream closely.
 | `custom` | Enhanced version (default branch) | Receives reviewed merges only. Never force-push. |
 | `feat/*`, `fix/*`, `sync/*` | Temporary work and upstream-integration branches | Merge into `custom` after tests pass. |
 
+## Start here (every session)
+
+1. Read `custom/MAINTENANCE.md` here, and the full guide it links to in the
+   hub repository.
+2. Get up to date and check the baseline:
+   `git fetch origin && git switch custom && git pull --ff-only && cat custom/UPSTREAM`
+3. Work on a `feat/*` or `fix/*` branch. Never commit on `main`, and never
+   force-push. custom-ci (Linux and Windows) must pass before merging into
+   `custom`.
+4. Releases go only through `custom-release` and the owner's approval. A new
+   release must be pinned in the hub before the hub can ship it.
+
 ## Hard rules
 
 - **The Linux build must stay byte-for-byte equivalent in behaviour.** Do not
