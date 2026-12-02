@@ -110,6 +110,18 @@ fn diagnostics(args: &[String]) -> Result<()> {
     println!("metrics {}", serde_json::to_string_pretty(&metrics)?);
     println!("capacities {:?}", collector.capacities());
     println!("\nadapters (default = counted by the built-in rule, counted = with --iface applied):");
+    // Bytes received as counted, and as two simpler rules would count them:
+    // every adapter, and every hardware adapter. CI compares these against a
+    // download of known size.
+    let sum = |keep: &dyn Fn(&collect::Row, bool, bool) -> bool| -> u64 {
+        report.iter().filter(|(r, d, c)| keep(r, *d, *c)).map(|(r, ..)| r.rx()).sum()
+    };
+    println!(
+        "rx_bytes counted={} all_adapters={} hardware_adapters={}",
+        sum(&|_, _, c| c),
+        sum(&|_, _, _| true),
+        sum(&|r, _, _| r.is_hardware())
+    );
     for (row, default, counted) in report {
         println!(
             "  default={} counted={}  {:<48} {}",

@@ -80,6 +80,30 @@ jobs:
           "sha256 $hash" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           Copy-Item $exe monitor-agent-x86_64-pc-windows-msvc.exe
           "$hash  monitor-agent-x86_64-pc-windows-msvc.exe" | Set-Content -NoNewline sha256sums.txt
+      # Accuracy, not only plausibility: a download of known size must move
+      # the counted total by that much. The two simpler rules are printed
+      # beside it for the record (filter rows and an SR-IOV pair inflate them).
+      - name: Traffic accounting against a download of known size
+        shell: pwsh
+        run: |
+          $exe = 'target\release\monitor-agent.exe'
+          function Rx {
+            $line = (& $exe diag | Select-String '^rx_bytes ').Line
+            $h = @{}
+            foreach ($kv in $line.Substring(9).Split(' ')) { $k, $v = $kv.Split('='); $h[$k] = [double]$v }
+            $h
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'download.bin'
+          $before = Rx
+          Invoke-WebRequest -UseBasicParsing 'https://speed.cloudflare.com/__down?bytes=104857600' -OutFile $file
+          $after = Rx
+          $size = (Get-Item $file).Length
+          foreach ($k in 'counted', 'hardware_adapters', 'all_adapters') {
+            '{0,-18} {1:n3} x the {2:n0}-byte download' -f $k, (($after[$k] - $before[$k]) / $size), $size |
+              Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          }
+          $ratio = ($after['counted'] - $before['counted']) / $size
+          if ($ratio -lt 0.97 -or $ratio -gt 1.15) { throw "counted traffic moved $ratio x the download" }
       - name: Service lifecycle and permissions
         shell: pwsh
         run: ./scripts/windows-service-test.ps1 -Exe target\release\monitor-agent.exe

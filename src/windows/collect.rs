@@ -181,6 +181,10 @@ pub(crate) struct Row {
     up: bool,
     rx: u64,
     tx: u64,
+    index: u32,
+    mac: Vec<u8>,
+    /// Repeats another counted adapter's bytes; see [`mark_mirrors`].
+    mirror: bool,
 }
 
 /// IF_TYPE values never counted by default: software loopback, tunnels
@@ -226,7 +230,28 @@ fn virtual_name(row: &Row) -> bool {
 /// lightweight filter bound over it (WFP, QoS, Npcap...), and VPN payload both
 /// inside the tunnel and inside the physical adapter carrying it.
 fn counted_by_default(row: &Row) -> bool {
-    row.hardware && !row.filter && !SKIP_TYPES.contains(&row.if_type) && !virtual_name(row)
+    row.hardware && !row.filter && !row.mirror && !SKIP_TYPES.contains(&row.if_type) && !virtual_name(row)
+}
+
+/// Hyper-V SR-IOV, which Azure calls accelerated networking, presents each
+/// NIC twice. One is the synthetic adapter. The other is the virtual function
+/// bonded beneath it, with the same MAC address, whose counters repeat the
+/// synthetic one's. Measured on a GitHub runner, counting both doubled the
+/// traffic.
+///
+/// Linux leaves out such a VF by its kernel `master` link. Here, of hardware
+/// adapters sharing a MAC, only one is counted: the Hyper-V synthetic adapter
+/// where there is one, otherwise the lowest interface index.
+fn mark_mirrors(rows: &mut [Row]) {
+    let candidates: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].hardware && !rows[i].filter && rows[i].mac.iter().any(|b| *b != 0))
+        .collect();
+    let rank = |r: &Row| (r.description.contains("Hyper-V Network Adapter"), std::cmp::Reverse(r.index));
+    for &i in &candidates {
+        rows[i].mirror = candidates
+            .iter()
+            .any(|&j| j != i && rows[j].mac == rows[i].mac && rank(&rows[j]) > rank(&rows[i]));
+    }
 }
 
 fn interface_rows() -> Vec<Row> {
@@ -236,11 +261,12 @@ fn interface_rows() -> Vec<Row> {
         once!("the interface table cannot be read; traffic is reported as zero");
         return Vec::new();
     }
-    let rows = unsafe {
+    let mut rows: Vec<Row> = unsafe {
         let n = (*table).NumEntries as usize;
         std::slice::from_raw_parts((*table).Table.as_ptr(), n).iter().map(row_of).collect()
     };
     unsafe { FreeMibTable(table.cast::<c_void>()) };
+    mark_mirrors(&mut rows);
     rows
 }
 
@@ -259,6 +285,9 @@ fn row_of(r: &MIB_IF_ROW2) -> Row {
         up: r.OperStatus == 1,
         rx: r.InOctets,
         tx: r.OutOctets,
+        index: r.InterfaceIndex,
+        mac: r.PhysicalAddress[..(r.PhysicalAddressLength as usize).min(32)].to_vec(),
+        mirror: false,
     }
 }
 
@@ -275,12 +304,21 @@ pub(crate) fn interface_report(ifaces: &Ifaces) -> Vec<(Row, bool, bool)> {
 }
 
 impl Row {
+    pub(crate) fn rx(&self) -> u64 {
+        self.rx
+    }
+
+    pub(crate) fn is_hardware(&self) -> bool {
+        self.hardware
+    }
+
     pub(crate) fn describe(&self) -> String {
         format!(
-            "type={:<3} hardware={} filter={} up={} rx={} tx={} desc={:?}",
+            "type={:<3} hardware={} filter={} mirror={} up={} rx={} tx={} desc={:?}",
             self.if_type,
             u8::from(self.hardware),
             u8::from(self.filter),
+            u8::from(self.mirror),
             u8::from(self.up),
             self.rx,
             self.tx,
@@ -1108,6 +1146,33 @@ mod tests {
         let mut tap = row("Local Area Connection", 6, true, false);
         tap.description = "TAP-Windows Adapter V9".into();
         assert!(!counted_by_default(&tap), "a VPN adapter, named by its description");
+    }
+
+    #[test]
+    fn a_virtual_function_bonded_under_a_synthetic_adapter_counts_once() {
+        let nic = |name: &str, desc: &str, index, mac: u8| Row {
+            name: name.into(),
+            description: desc.into(),
+            if_type: 6,
+            hardware: true,
+            index,
+            mac: vec![0, 0x0d, 0x3a, 0, 0, mac],
+            ..Row::default()
+        };
+        // As on the Azure runner: the VF has the higher-numbered alias but may
+        // have either index.
+        let mut rows = vec![
+            nic("Ethernet 5", "Mellanox ConnectX-5 Ex Virtual Adapter", 3, 1),
+            nic("Ethernet 4", "Microsoft Hyper-V Network Adapter #4", 9, 1),
+            nic("Ethernet 6", "Intel(R) Ethernet", 4, 2),
+            nic("Ethernet 7", "Intel(R) Ethernet", 5, 2),
+            nic("Ethernet 8", "Some NIC", 6, 3),
+        ];
+        mark_mirrors(&mut rows);
+        let counted: Vec<&str> =
+            rows.iter().filter(|r| counted_by_default(r)).map(|r| r.name.as_str()).collect();
+        assert_eq!(counted, ["Ethernet 4", "Ethernet 6", "Ethernet 8"]);
+        assert!(Ifaces::parse("Ethernet 5").unwrap().counts(&rows[0]), "an explicit choice still counts it");
     }
 
     #[test]

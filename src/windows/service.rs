@@ -801,7 +801,7 @@ mod tests {
             (changed.server.as_str(), changed.iface.as_str(), changed.interval),
             ("https://b.example", "Ethernet 2", 3)
         );
-        assert!(merged_config(&["--server".into(), "ftp://x".into()], Some(saved_clone(&saved))).is_err());
+        assert!(merged_config(&["--server".into(), String::new()], Some(saved_clone(&saved))).is_err());
         assert!(merged_config(&["--bogus".into()], None).is_err());
         assert!(merged_config(&["--server".into(), "https://a.example".into()], None).is_err(), "no token");
         assert!(
