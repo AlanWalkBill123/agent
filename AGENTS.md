@@ -1,0 +1,70 @@
+# Monitor Agent — enhanced fork: rules for AI agents and contributors
+
+This repository is a **lightweight fork** of the upstream Monitor Agent
+(`monitor-probe/agent`). Its only purpose is to add **native Windows support**
+while tracking upstream closely.
+
+## Branches
+
+| Branch | Purpose | Rules |
+|---|---|---|
+| `main` | Clean mirror of `upstream/main` | Fast-forward from upstream only. **Never commit fork changes here.** |
+| `custom` | Enhanced version (default branch) | Receives reviewed merges only. Never force-push. |
+| `feat/*`, `fix/*`, `sync/*` | Temporary work and upstream-integration branches | Merge into `custom` after tests pass. |
+
+## Hard rules
+
+- **The Linux build must stay byte-for-byte equivalent in behaviour.** Do not
+  change Linux collection, the protocol, or the Linux release and signing
+  process.
+- Put Windows code in **new files** behind `#[cfg(windows)]`, under
+  `src/windows/`. Keep edits to upstream files minimal.
+- Windows-only dependencies go under
+  `[target.'cfg(windows)'.dependencies]`.
+- `reference-windows` (a third-party MIT project) is a **technical reference
+  only**. Keep its copyright and licence notice wherever code is adapted from
+  it, and never push to it.
+- Do not treat suspected issues as facts. For example, possible traffic double
+  counting across NDIS filter interfaces must be **tested** on a Windows runner.
+
+## Windows service security
+
+- The service runs as **LocalService**, never LocalSystem.
+- Do not elevate the service because a metric cannot be collected. Report the
+  limitation instead.
+- Binaries live under `%ProgramFiles%\…` with explicit ACLs: Administrators and
+  SYSTEM get full control, and Users get read and execute only.
+- Config and data live in a separate protected directory. The token is readable
+  only by Administrators, SYSTEM, and the service SID.
+- Guard against unquoted service paths, DLL search-order hijacking, directory
+  replacement, and insecure upgrades.
+- The installer verifies the executable against a pinned SHA-256 delivered by
+  the authenticated hub. Do not disable TLS verification or permanently change
+  the PowerShell execution policy.
+
+## Versioning
+
+| Thing | Format | Example |
+|---|---|---|
+| `Cargo.toml` version | Valid SemVer, unchanged upstream | `1.3.0` |
+| Reported `agent_version` (Windows) | Digits and dots only, so the hub's `behind()` comparison works | `1.3.0.1` |
+| Git tag (Windows release) | `custom-v<upstream>.<n>` | `custom-v1.3.0.1` |
+
+Never push upstream-style `v*` tags. The inherited `release.yml` is disabled in
+this fork and must stay disabled.
+
+## GitHub Actions and releases
+
+- Fork workflows use their own filenames: `custom-*.yml`.
+- Publishing a release or pushing a release tag requires explicit owner
+  approval each time.
+- Do not push to the upstream repositories. Do not force-push.
+- Do not put secrets, tokens, or production addresses in the repository or in
+  logs.
+
+## Local checks
+
+```sh
+cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo check --target x86_64-pc-windows-msvc   # once Windows support exists
+```
