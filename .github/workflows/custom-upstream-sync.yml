@@ -261,7 +261,7 @@ jobs:
             [ -n "$WORKFLOWS" ] && echo "- Upstream workflow files changed: \`$WORKFLOWS\`"
             if [ -d results ]; then
               echo "- Compatibility tests (runs of exactly the candidate commit):"
-              cat results/*/result.txt | sed 's/^/  - /'
+              find results -name result.txt -exec cat {} + | sed 's/^/  - /'
             fi
             echo "- This run: $RUN_URL"
             echo
