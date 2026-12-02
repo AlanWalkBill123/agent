@@ -47,7 +47,7 @@ pub fn main() -> Result<()> {
         Some("status") => service::status(),
         Some("version" | "--version" | "-V") => {
             println!(
-                "monitor-agent {AGENT_VERSION} (windows, based on upstream agent {})",
+                "monitor-agent {AGENT_VERSION} (windows build {WINDOWS_REVISION} of upstream agent {})",
                 env!("CARGO_PKG_VERSION")
             );
             Ok(())
