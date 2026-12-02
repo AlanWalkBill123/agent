@@ -42,6 +42,21 @@ while tracking upstream closely.
   the authenticated hub. Do not disable TLS verification or permanently change
   the PowerShell execution policy.
 
+## Windows code map
+
+- `src/windows/collect.rs`: the collector. Its wire structs must match
+  `src/collect.rs`; a test enforces this.
+- `src/windows/mod.rs`: command dispatch, the service runtime and the log.
+  `WINDOWS_REVISION` and `AGENT_VERSION` must agree.
+- `src/windows/service.rs`: install, upgrade, uninstall, ACLs and config.
+- `scripts/windows-service-test.ps1`: the CI service test.
+- `custom/WINDOWS.md`: metric definitions, the security model, limitations,
+  and acceptance on a VPS.
+- `THIRD_PARTY_NOTICES.md`: attribution for code adapted from
+  monitor-agent-win (MIT).
+- A repository ruleset blocks creating `v*` tags, so the inherited
+  `release.yml` can never be triggered. Do not remove it.
+
 ## Versioning
 
 | Thing | Format | Example |
