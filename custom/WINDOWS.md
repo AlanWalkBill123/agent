@@ -79,7 +79,7 @@ fails on any collection error in the service's log.
 | `uptime` | `GetTickCount64` | |
 | `boot_id` | The kernel's boot GUID (`SystemBootEnvironmentInformation`), plus a digest of the counted adapters | |
 | `os` / `kernel` | Product name and release (`Windows Server 2022 Datacenter 21H2`; Windows 11 is recognised by its build) / `10.0.<build>.<UBR>` | |
-| `virt` | The CPUID hypervisor signature | Same vocabulary as Linux (kvm, hyper-v, xen, …). Clouds often give Windows guests Hyper-V's interface (`Microsoft Hv`). KVM's or Xen's own signature at leaf 0x40000100 then names the real hypervisor. Failing that come the firmware strings (Hyper-V's own "Virtual Machine", Xen, AWS, Google). With no evidence at all, the root partition (a Hyper-V host or a VBS machine) reads `none`, and an unnamed guest reads `vm`. `diag` prints this evidence. Containers are not detected. |
+| `virt` | The CPUID hypervisor signature | Same vocabulary as Linux (kvm, hyper-v, xen, …). Clouds often give Windows guests Hyper-V's interface (`Microsoft Hv`). KVM's or Xen's own signature at leaf 0x40000100 then names the real hypervisor. Failing that come the firmware strings: VMware, Hyper-V's own "Virtual Machine", Xen, AWS, Google. These also cover a VM whose Windows runs VBS, which makes CPUID show Windows' own nested hypervisor. With no evidence at all, the root partition (a Hyper-V host or a VBS machine) reads `none`, and an unnamed guest reads `vm`. `diag` prints this evidence. Containers are not detected. |
 | `ipv4` / `ipv6` | `GetAdaptersAddresses` | Public addresses first, then stable IPv6 before temporary or deprecated ones. VPN, WSL and container adapters lend no address. WARP's shared range is never reported. |
 
 ### Traffic accounting
@@ -136,6 +136,30 @@ Not covered by CI, and part of acceptance on a real VPS:
 - VPN clients actually installed
 - reboot behaviour
 - long-running stability
+
+## Real-world acceptance (owner's VMware VPS, December 2026)
+
+On a VMware Windows VPS (AMD EPYC 7K62, 4 vCPU) connected to the production
+hub (v1.6.0-custom.1) through a disposable node:
+- The service ran under LocalService, the node was online, and hardware
+  information was reported. The 4 vCPUs were counted correctly.
+- **Traffic, as the owner measured it on the adapters:**
+  - The test was a 104,857,600-byte (100 MiB) download, taking 15.1 s.
+  - Both active adapters are counted: `Ethernet0 2` (Intel 82574L) and
+    `Ethernet1` (VMXNET3).
+  - During the download they moved 113.44 MB in total. Allowing about
+    4.37 MB of background traffic (5.80 MB measured over 20 s beforehand),
+    that is about 109.07 MB, roughly 4% above the payload. That is
+    consistent with protocol overhead and background variation.
+  - `Ethernet1` stayed at its background level, so there is no sign of the
+    two adapters counting the same packets. Both remain counted, and no
+    further deduplication was added.
+  - Not verified on that VPS: the traffic the hub finally booked. CI checks
+    hub booking against a known download on a GitHub runner.
+- **`virt` read `none` there**, with release candidates up to `e6f376e`.
+  Fixed in the following commit: VMware's firmware string is now among the
+  hints (see `virt` above). Confirmation on the VPS is pending, as is reboot
+  persistence.
 
 ## Acceptance test on a VPS (disposable node)
 

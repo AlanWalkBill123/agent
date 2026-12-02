@@ -39,7 +39,8 @@ The rule skips:
 
 - **`load`** is an approximation (running plus waiting threads, averaged over 1, 5 and 15 minutes). Windows keeps no load average.
 - **x86-64 only.** Windows 10 / Server 2016 or later.
-- **Not covered by CI:** physical machines, KVM, VMware and Xen guests, and installed VPN clients. Run `diag` on a new machine.
+- **Not covered by CI:** physical machines, KVM and Xen guests, and installed VPN clients. Run `diag` on a new machine.
+- **Accepted on a VMware VPS:** the owner tested this agent on a real VMware Windows VPS (two adapters, see `custom/WINDOWS.md`). Adapter traffic was within about 4% of a 100 MiB payload. The hub's booked total was not separately checked there.
 - **Token in shell history.** As with Linux, the install command contains the node token, so it lands in PowerShell's history.
 
 See `custom/WINDOWS.md` for the metric definitions, the full security model and the acceptance procedure.

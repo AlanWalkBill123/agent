@@ -960,20 +960,33 @@ fn signature_name(sig: &[u8; 12]) -> Option<&'static str> {
     })
 }
 
-/// A Microsoft-signature guest's hypervisor as its firmware names it: Xen, and
-/// the KVM clouds of AWS and Google, may offer the Hyper-V interface without
-/// the 0x40000100 leaf. "Virtual Machine" is Hyper-V's own guest.
+/// The hypervisor a Microsoft-signature machine's firmware names, if any:
+/// - Xen, and the KVM clouds of AWS and Google, may offer the Hyper-V
+///   interface without the 0x40000100 leaf.
+/// - "Virtual Machine" is Hyper-V's own guest.
+/// - "VMware" covers a VMware VM whose Windows runs its own hypervisor (VBS,
+///   Credential Guard, Hyper-V). CPUID then shows that nested hypervisor's
+///   Microsoft signature from its root partition, and the firmware is the
+///   only sign of VMware beneath it.
 fn firmware_hypervisor() -> Option<&'static str> {
     let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
-    let text = [registry_string(bios, "SystemManufacturer"), registry_string(bios, "SystemProductName")]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    [("xen", "xen"), ("amazon", "kvm"), ("google", "kvm"), ("virtual machine", "hyper-v")]
-        .into_iter()
-        .find_map(|(needle, name)| text.contains(needle).then_some(name))
+    firmware_name(
+        &registry_string(bios, "SystemManufacturer").unwrap_or_default(),
+        &registry_string(bios, "SystemProductName").unwrap_or_default(),
+    )
+}
+
+fn firmware_name(manufacturer: &str, product: &str) -> Option<&'static str> {
+    let text = format!("{manufacturer} {product}").to_lowercase();
+    [
+        ("vmware", "vmware"),
+        ("xen", "xen"),
+        ("amazon", "kvm"),
+        ("google", "kvm"),
+        ("virtual machine", "hyper-v"),
+    ]
+    .into_iter()
+    .find_map(|(needle, name)| text.contains(needle).then_some(name))
 }
 
 // ---- addresses ----
@@ -1329,6 +1342,23 @@ mod tests {
         assert_eq!(microsoft_meaning(None, true, || None), "none");
         assert_eq!(microsoft_meaning(None, false, || None), "vm");
         assert_eq!(microsoft_meaning(Some("hyper-v"), false, || None), "vm");
+    }
+
+    /// Regression: a VMware VM with VBS on read as bare metal (virt=none).
+    #[test]
+    fn firmware_names_the_vm_beneath_a_nested_hypervisor() {
+        // VMware's SMBIOS: "VMware, Inc." with "VMware Virtual Platform" or
+        // "VMware<hw version>,1".
+        for product in ["VMware Virtual Platform", "VMware7,1", "VMware20,1"] {
+            assert_eq!(firmware_name("VMware, Inc.", product), Some("vmware"), "{product}");
+            let fw = firmware_name("VMware, Inc.", product);
+            assert_eq!(microsoft_meaning(None, true, || fw), "vmware", "nested root partition");
+        }
+        // The GitHub runner, as its diag reports it.
+        assert_eq!(firmware_name("Microsoft Corporation", "Virtual Machine"), Some("hyper-v"));
+        assert_eq!(firmware_name("Xen", "HVM domU"), Some("xen"));
+        assert_eq!(firmware_name("Amazon EC2", "t3.micro"), Some("kvm"));
+        assert_eq!(firmware_name("Dell Inc.", "PowerEdge R650"), None, "a physical server stays none");
     }
 
     #[test]
