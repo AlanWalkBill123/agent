@@ -182,8 +182,11 @@ cmd_await() {
   gh workflow run "$workflow" --ref "$branch" "$@" || die "dispatching $workflow failed"
   for _ in $(seq 60); do
     sleep 10
-    id=$(gh run list -w "$workflow" --commit "$sha" -e workflow_dispatch -L 20 --json databaseId,createdAt \
-      -q "[.[] | select(.createdAt >= \"$since\")] | sort_by(.createdAt) | .[0].databaseId // empty")
+    # The workflow's newest runs, unfiltered, matched here: GitHub's
+    # filtered listings (branch, event, head_sha) lag minutes behind, and
+    # missed every run in testing.
+    id=$(gh api "repos/{owner}/{repo}/actions/workflows/$workflow/runs?per_page=50" \
+      -q "[.workflow_runs[] | select(.head_sha == \"$sha\" and .head_branch == \"$branch\" and .event == \"workflow_dispatch\" and .created_at >= \"$since\")] | sort_by(.created_at) | .[0].id // empty")
     [ -n "$id" ] && break
   done
   [ -n "$id" ] || die "no $workflow run appeared for $sha"
