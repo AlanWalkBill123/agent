@@ -56,7 +56,7 @@ if ($qf -notmatch 'RESTART -- Delay = 5000' -or $qf -notmatch 'RESET_PERIOD \(in
 $sid = sc.exe qsidtype $Name | Out-String
 if ($sid -notmatch 'SERVICE_SID_TYPE:\s*UNRESTRICTED') { Fail "sid type: $sid" }
 $privs = sc.exe qprivs $Name | Out-String
-if ($privs -notmatch 'SeChangeNotifyPrivilege' -or ($privs -split "`n" | Where-Object { $_ -match 'Se\w+Privilege' }).Count -ne 1) { Fail "privileges: $privs" }
+if ($privs -notmatch 'SeChangeNotifyPrivilege' -or @($privs -split "`n" | Where-Object { $_ -match 'Se\w+Privilege' }).Count -ne 1) { Fail "privileges: $privs" }
 Pass 'recovery 5/30/60 s, service SID, privileges limited to SeChangeNotifyPrivilege'
 
 # ---- permissions ----
