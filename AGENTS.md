@@ -55,7 +55,10 @@ while tracking upstream closely.
 - `THIRD_PARTY_NOTICES.md`: attribution for code adapted from
   monitor-agent-win (MIT).
 - A repository ruleset blocks creating `v*` tags, so the inherited
-  `release.yml` can never be triggered. Do not remove it.
+  `release.yml` cannot be triggered by a tag. Do not remove it. Its remaining
+  trigger is a deliberate manual dispatch, which fails without the
+  `AGENT_SIGNING_KEY` secret this fork does not have. Disable the workflow
+  once GitHub registers it.
 
 ## Versioning
 
