@@ -38,6 +38,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # The upstream sync logic, against throwaway local repositories.
+      - run: scripts/custom-upstream-sync.test.sh
 
       # This agent against the latest official hub, through the hub's own
       # end-to-end script, as upstream's CI runs it.

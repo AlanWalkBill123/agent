@@ -1,0 +1,292 @@
+# Enhanced fork: daily upstream release detection and integration.
+# See custom/MAINTENANCE.md. Nothing here publishes, tags or deploys.
+#
+#   detect     (read)       Is there an official stable release newer than
+#                           custom/UPSTREAM? Stops here, cheaply, when not, or
+#                           when this release and custom head were already
+#                           attempted and reported.
+#   integrate  (contents)   Merges the release's exact commit into
+#                           sync/<tag>-<custom sha> and pushes that branch.
+#                           Git only: no upstream code runs here. Stops, without
+#                           pushing, on a conflict, an upstream workflow change,
+#                           or custom moving meanwhile.
+#   test       (actions)    Dispatches custom-ci on the candidate and
+#                           waits for the runs of exactly its commit. A push by
+#                           GITHUB_TOKEN triggers no workflow, so this is
+#                           explicit. The candidate runs in those workflows,
+#                           which are read-only.
+#   report     (issues, pull requests)
+#                           A summary, one tracking issue per upstream release
+#                           (comments, not new issues, on later attempts), and a
+#                           pull request to custom where the repository allows
+#                           Actions to open one.
+#
+# The script always runs from the trusted custom commit, never from the
+# candidate.
+name: custom-upstream-sync
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      include_prereleases:
+        description: "Also consider upstream prereleases"
+        type: boolean
+        default: false
+      simulate_ref:
+        description: "SIMULATION ONLY: a branch of this fork standing in for an upstream release"
+        default: ""
+      simulate_tag:
+        description: "SIMULATION ONLY: its stand-in version, ending in -simulation"
+        default: ""
+      report_issue:
+        description: "Open or update the tracking issue (simulations: only when set)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: custom-upstream-sync
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UPSTREAM_REPO: monitor-probe/agent
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      status: ${{ steps.state.outputs.status || steps.detect.outputs.status }}
+      upstream_tag: ${{ steps.detect.outputs.upstream_tag }}
+      upstream_commit: ${{ steps.detect.outputs.upstream_commit }}
+      branch: ${{ steps.detect.outputs.branch }}
+      custom_sha: ${{ steps.detect.outputs.custom_sha }}
+      baseline_tag: ${{ steps.detect.outputs.baseline_tag }}
+      superseded: ${{ steps.detect.outputs.superseded }}
+      title: ${{ steps.state.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: custom
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INCLUDE_PRERELEASES: ${{ inputs.include_prereleases && '1' || '0' }}
+          SIMULATE_REF: ${{ inputs.simulate_ref }}
+          SIMULATE_TAG: ${{ inputs.simulate_tag }}
+        run: scripts/custom-upstream-sync.sh detect
+      # An attempt that stopped without a branch (conflict, workflow change)
+      # is not repeated every day: the tracking issue records which custom
+      # head it was made from, and only a new custom head tries again.
+      - id: state
+        if: steps.detect.outputs.status == 'new'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.detect.outputs.upstream_tag }}
+          CUSTOM: ${{ steps.detect.outputs.custom_sha }}
+          SIMULATION: ${{ inputs.simulate_ref != '' }}
+        run: |
+          title="Upstream sync: $UPSTREAM_REPO $TAG"
+          [ "$SIMULATION" = true ] && title="[simulation] $title"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label upstream-sync --json number,title \
+                -q ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$n" ] && gh issue view "$n" -R "$GITHUB_REPOSITORY" --comments --json body,comments \
+               -q '[.body] + [.comments[].body] | join("\n")' | grep -q "sync-attempt: ${CUSTOM:0:7}"; then
+            echo "status=reported" >> "$GITHUB_OUTPUT"
+          fi
+      - if: always()
+        env:
+          STATUS: ${{ steps.state.outputs.status || steps.detect.outputs.status }}
+          TAG: ${{ steps.detect.outputs.upstream_tag }}
+          BASE: ${{ steps.detect.outputs.baseline_tag }}
+        run: |
+          {
+            echo "### Upstream $UPSTREAM_REPO"
+            echo "- integrated baseline: \`${BASE:-?}\` (custom/UPSTREAM)"
+            echo "- latest considered: \`${TAG:-?}\`"
+            case "$STATUS" in
+              none) echo "- **up to date**: nothing to do" ;;
+              in-progress) echo "- **already integrated** against this custom head: see its sync branch and tracking issue" ;;
+              reported) echo "- **already attempted** from this custom head and reported in the tracking issue" ;;
+              new) echo "- **new release**: integrating" ;;
+              *) echo "- **detection failed**: see the log. This is not a 'no update'" ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  integrate:
+    needs: detect
+    if: needs.detect.outputs.status == 'new'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      result: ${{ steps.integrate.outputs.result }}
+      conflicts: ${{ steps.integrate.outputs.conflicts }}
+      workflow_changes: ${{ steps.integrate.outputs.workflow_changes }}
+      candidate_sha: ${{ steps.integrate.outputs.candidate_sha }}
+      cargo_version: ${{ steps.integrate.outputs.cargo_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.detect.outputs.custom_sha }}
+          fetch-depth: 0
+      - id: integrate
+        env:
+          UPSTREAM_TAG: ${{ needs.detect.outputs.upstream_tag }}
+          UPSTREAM_COMMIT: ${{ needs.detect.outputs.upstream_commit }}
+          CUSTOM_SHA: ${{ needs.detect.outputs.custom_sha }}
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          SIMULATE_REF: ${{ inputs.simulate_ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The script as custom has it, kept aside before the merge changes
+          # the working tree.
+          cp scripts/custom-upstream-sync.sh "$RUNNER_TEMP/sync.sh"
+          "$RUNNER_TEMP/sync.sh" integrate
+
+  test:
+    needs: [detect, integrate]
+    if: needs.integrate.outputs.result == 'integrated'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The existing CI a candidate must pass: Linux (with the official hub
+        # end to end) and Windows (tests, service, traffic, virtualization).
+        workflow: [custom-ci.yml]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.detect.outputs.custom_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          SHA: ${{ needs.integrate.outputs.candidate_sha }}
+        run: |
+          set -o pipefail
+          scripts/custom-upstream-sync.sh await "${{ matrix.workflow }}" "$BRANCH" "$SHA" | tee result.txt
+      - if: always()
+        run: '[ -s result.txt ] || echo "${{ matrix.workflow }} did-not-run" > result.txt'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ strategy.job-index }}
+          path: result.txt
+          retention-days: 7
+
+  report:
+    needs: [detect, integrate, test]
+    if: always() && needs.detect.outputs.status == 'new'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.integrate.outputs.result == 'integrated'
+        with:
+          pattern: result-*
+          merge-multiple: false
+          path: results
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.detect.outputs.upstream_tag }}
+          COMMIT: ${{ needs.detect.outputs.upstream_commit }}
+          BASE: ${{ needs.detect.outputs.baseline_tag }}
+          CUSTOM: ${{ needs.detect.outputs.custom_sha }}
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          SUPERSEDED: ${{ needs.detect.outputs.superseded }}
+          TITLE: ${{ needs.detect.outputs.title }}
+          RESULT: ${{ needs.integrate.outputs.result }}
+          CONFLICTS: ${{ needs.integrate.outputs.conflicts }}
+          WORKFLOWS: ${{ needs.integrate.outputs.workflow_changes }}
+          CANDIDATE: ${{ needs.integrate.outputs.candidate_sha }}
+          CARGO_VERSION: ${{ needs.integrate.outputs.cargo_version }}
+          TESTS: ${{ needs.test.result }}
+          SIMULATION: ${{ inputs.simulate_ref != '' }}
+          WANT_ISSUE: ${{ github.event_name == 'schedule' || inputs.report_issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -u
+          up="https://github.com/$UPSTREAM_REPO"
+          [ "$SIMULATION" = true ] && up_release="(simulation: a branch of this fork stands in for a release)" ||
+            up_release="$up/releases/tag/$TAG"
+          case "$RESULT" in
+            integrated) [ "$TESTS" = success ] && state="ready: integrated and all compatibility tests passed" ||
+                          state="tests failed: integrated, but compatibility tests did not pass" ;;
+            conflict) state="merge conflict: nothing pushed" ;;
+            workflow-change) state="upstream workflow change: integration stopped for review, nothing pushed" ;;
+            custom-moved) state="custom moved during the run: stale candidate not pushed; the next run retries" ;;
+            *) state="integration failed: see the run log" ;;
+          esac
+          {
+            echo "## $TITLE"
+            echo
+            echo "**State:** $state"
+            echo
+            echo "- Upstream release: \`$TAG\` $up_release"
+            echo "- Upstream commit: \`$COMMIT\`"
+            echo "- Integrated baseline so far: \`$BASE\`; custom head: \`$CUSTOM\`"
+            [ -n "$CANDIDATE" ] && echo "- Candidate: branch \`$BRANCH\` at \`$CANDIDATE\` (Cargo version $CARGO_VERSION)"
+            [ -n "$SUPERSEDED" ] && echo "- Superseded earlier sync branches (custom has moved since): \`$SUPERSEDED\`"
+            [ -n "$CONFLICTS" ] && echo "- Conflicting files: \`$CONFLICTS\`"
+            [ -n "$WORKFLOWS" ] && echo "- Upstream workflow files changed: \`$WORKFLOWS\`"
+            if [ -d results ]; then
+              echo "- Compatibility tests (runs of exactly the candidate commit):"
+              cat results/*/result.txt | sed 's/^/  - /'
+            fi
+            echo "- This run: $RUN_URL"
+            echo
+            echo "**Next:** see custom/MAINTENANCE.md, \"Handling an upstream release\"."
+            case "$RESULT" in
+              integrated) echo "Then test it against a real hub: in AlanWalkBill123/monitor, run Actions → custom-windows-e2e with agent_branch=$BRANCH (GITHUB_TOKEN cannot dispatch across repositories). Merge into custom, release the agent (custom-release), then pin it in the hub." ;;
+              conflict) echo "Resolve locally: custom/MAINTENANCE.md, \"Resolving a synchronization conflict\"." ;;
+              workflow-change) echo "Review the upstream workflow changes, integrate locally with your own credentials, and keep upstream release workflows disabled." ;;
+            esac
+            echo
+            echo "<!-- sync-attempt: ${CUSTOM:0:7} $RESULT -->"
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          [ "$WANT_ISSUE" = true ] || { echo "(no issue: not requested for this run)" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+
+          gh label create upstream-sync -R "$GITHUB_REPOSITORY" --color 0e8a16 \
+            --description "Automated upstream release synchronization" 2>/dev/null || true
+          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label upstream-sync --json number,title \
+                -q ".[] | select(.title == \"$TITLE\") | .number" | head -1)
+          if [ -n "$n" ]; then
+            gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file report.md
+          else
+            n=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --label upstream-sync --body-file report.md | sed 's#.*/##')
+          fi
+          if [ "$RESULT" = integrated ]; then
+            if ! gh pr create -R "$GITHUB_REPOSITORY" --base custom --head "$BRANCH" \
+                 --title "$TITLE" --body "Tracking issue #$n. $state." 2>pr.err; then
+              gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body \
+                "No pull request was opened automatically ($(tr '\n' ' ' < pr.err | cut -c1-200)). Review the candidate here: https://github.com/$GITHUB_REPOSITORY/compare/custom...$BRANCH"
+            fi
+          fi

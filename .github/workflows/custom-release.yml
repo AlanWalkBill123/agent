@@ -65,6 +65,15 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::$TAG already exists; releases are never replaced"; exit 1
           fi
+          # The next number in this baseline's sequence (1 for a new upstream
+          # version), and never below a release of a newer baseline.
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/custom-v" -q '.[].ref' | sed 's#refs/tags/custom-v##')
+          last=$(printf '%s\n' $tags | awk -F. -v b="$V" '$1"."$2"."$3 == b { if ($4 > n) n = $4 } END { print n + 0 }')
+          [ "$RELEASE" -eq $((last + 1)) ] || { echo "::error::the next release of $V is $((last + 1)), not $RELEASE"; exit 1; }
+          newest=$(printf '%s\n' $tags | cut -d. -f1-3 | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$V" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$V" ]; then
+            echo "::error::custom-v$newest.* exists; releasing an older baseline ($V) would be a downgrade"; exit 1
+          fi
           { echo "tag=$TAG"; echo "version=$V.$RELEASE"; } >> "$GITHUB_OUTPUT"
           echo "Will publish $TAG (Windows agent $V.$RELEASE) from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
