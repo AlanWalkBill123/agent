@@ -866,27 +866,81 @@ fn guid_string(g: &GUID) -> Option<String> {
 /// The hypervisor beneath this system, `none` on bare metal, named as the
 /// Linux agent names it. Windows containers are not this agent's target.
 fn virtualization() -> String {
-    let Some(sig) = cpuid_signature() else { return "none".into() };
+    let Some(sig) = cpuid_signature(0x4000_0000) else { return "none".into() };
     match signature_name(&sig) {
-        // The root partition of a Hyper-V host, and a bare machine running
-        // VBS, show Microsoft's signature too; the firmware tells them apart.
-        Some("hyper-v") => firmware_hypervisor().unwrap_or("none").into(),
+        Some("hyper-v") => microsoft_signature().into(),
         Some(name) => name.into(),
         None => "vm".into(),
     }
 }
 
-fn cpuid_signature() -> Option<[u8; 12]> {
+/// What a `Microsoft Hv` signature at 0x40000000 stands for.
+///
+/// - KVM and Xen, when they offer Hyper-V's interface to a Windows guest (as
+///   clouds commonly do), move their own signature to leaf 0x40000100.
+/// - Otherwise the partition privileges (leaf 0x40000003, EBX bit 0,
+///   CreatePartitions) tell the root partition, which is a Hyper-V host or a
+///   bare machine running VBS and so bare metal for this purpose, from a
+///   guest.
+/// - A guest's firmware may still name Xen or a KVM cloud; failing that, it
+///   is Hyper-V.
+fn microsoft_signature() -> &'static str {
+    let beneath = cpuid_signature(0x4000_0100).and_then(|s| signature_name(&s));
+    microsoft_meaning(beneath, root_partition(), firmware_hypervisor)
+}
+
+fn microsoft_meaning(
+    beneath: Option<&'static str>,
+    root: bool,
+    firmware: impl FnOnce() -> Option<&'static str>,
+) -> &'static str {
+    match beneath.filter(|n| *n != "hyper-v") {
+        Some(name) => name,
+        None if root => "none",
+        None => firmware().unwrap_or("hyper-v"),
+    }
+}
+
+fn max_hypervisor_leaf() -> u32 {
+    std::arch::x86_64::__cpuid(0x4000_0000).eax
+}
+
+fn root_partition() -> bool {
+    max_hypervisor_leaf() >= 0x4000_0003 && std::arch::x86_64::__cpuid(0x4000_0003).ebx & 1 != 0
+}
+
+/// The 12-byte vendor signature at hypervisor leaf `leaf`, `None` where CPUID
+/// reports no hypervisor.
+fn cpuid_signature(leaf: u32) -> Option<[u8; 12]> {
     use std::arch::x86_64::__cpuid;
     if __cpuid(1).ecx >> 31 == 0 {
         return None;
     }
-    let leaf = __cpuid(0x4000_0000);
+    let regs = __cpuid(leaf);
     let mut sig = [0u8; 12];
-    for (chunk, reg) in sig.chunks_mut(4).zip([leaf.ebx, leaf.ecx, leaf.edx]) {
+    for (chunk, reg) in sig.chunks_mut(4).zip([regs.ebx, regs.ecx, regs.edx]) {
         chunk.copy_from_slice(&reg.to_le_bytes());
     }
     Some(sig)
+}
+
+/// The evidence behind `virt`, for `monitor-agent diag`.
+pub(crate) fn virt_report() -> String {
+    let shown = |leaf| {
+        cpuid_signature(leaf).map_or_else(|| "-".into(), |s| String::from_utf8_lossy(&s).replace('\0', "\\0"))
+    };
+    let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
+    format!(
+        "virt={} hypervisor_bit={} leaf_40000000={:?} max_leaf={:#x} leaf_40000100={:?} root_partition={} firmware={:?} / {:?}",
+        virtualization(),
+        u8::from(cpuid_signature(0x4000_0000).is_some()),
+        shown(0x4000_0000),
+        max_hypervisor_leaf(),
+        shown(0x4000_0100),
+        u8::from(root_partition()),
+        registry_string(bios, "SystemManufacturer").unwrap_or_default(),
+        registry_string(bios, "SystemProductName").unwrap_or_default(),
+    )
 }
 
 fn signature_name(sig: &[u8; 12]) -> Option<&'static str> {
@@ -902,9 +956,9 @@ fn signature_name(sig: &[u8; 12]) -> Option<&'static str> {
     })
 }
 
-/// A Microsoft signature's real hypervisor, from the firmware strings: Xen and
-/// KVM clouds (AWS, Google) may offer the Hyper-V interface, and "Virtual
-/// Machine" is Hyper-V's own guest. `None` for a Hyper-V host or a VBS machine.
+/// A Microsoft-signature guest's hypervisor as its firmware names it: Xen, and
+/// the KVM clouds of AWS and Google, may offer the Hyper-V interface without
+/// the 0x40000100 leaf. "Virtual Machine" is Hyper-V's own guest.
 fn firmware_hypervisor() -> Option<&'static str> {
     let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
     let text = [registry_string(bios, "SystemManufacturer"), registry_string(bios, "SystemProductName")]
@@ -1259,6 +1313,19 @@ mod tests {
     }
 
     #[test]
+    fn a_microsoft_signature_is_resolved_from_evidence() {
+        // KVM or Xen offering Hyper-V's interface: their own leaf at 0x40000100 wins.
+        assert_eq!(microsoft_meaning(Some("kvm"), false, || None), "kvm");
+        assert_eq!(microsoft_meaning(Some("xen"), false, || None), "xen");
+        // The root partition: a Hyper-V host, or bare metal with VBS.
+        assert_eq!(microsoft_meaning(None, true, || Some("hyper-v")), "none");
+        // A guest: what its firmware names, else Hyper-V itself.
+        assert_eq!(microsoft_meaning(None, false, || Some("kvm")), "kvm");
+        assert_eq!(microsoft_meaning(None, false, || None), "hyper-v");
+        assert_eq!(microsoft_meaning(Some("hyper-v"), false, || None), "hyper-v");
+    }
+
+    #[test]
     fn cpuid_names_match_the_linux_agent() {
         assert_eq!(signature_name(b"KVMKVMKVM\0\0\0"), Some("kvm"));
         assert_eq!(signature_name(b"Microsoft Hv"), Some("hyper-v"));
@@ -1287,6 +1354,12 @@ mod tests {
         }
         assert!(facts.os.starts_with("Windows") && facts.kernel.starts_with("10.0."), "{}", facts.os);
         assert!(facts.cpu_cores > 0 && facts.cpu_name != "unknown" && !facts.hostname.is_empty());
+        // Every logical processor, in every group and socket: Windows' own count.
+        if let Some(n) = std::env::var("NUMBER_OF_PROCESSORS").ok().and_then(|n| n.parse::<u32>().ok()) {
+            assert_eq!(facts.cpu_cores, n, "logical processors");
+        }
+        println!("{}", virt_report());
+        assert_eq!(facts.virt, "hyper-v", "a GitHub runner is an Azure Hyper-V guest");
         assert_eq!(facts.agent_version, AGENT_VERSION);
         assert!(m.mem_total > 0 && m.mem_used > 0 && m.mem_used < m.mem_total);
         assert!(m.disk_total > 0 && m.disk_used > 0 && m.disk_used <= m.disk_total);

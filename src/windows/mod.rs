@@ -131,6 +131,7 @@ fn diagnostics(args: &[String]) -> Result<()> {
             row.describe()
         );
     }
+    println!("{}", collect::virt_report());
     for (path, e) in collect::unreadable_mounts("") {
         println!("unreadable volume {path}: {e}");
     }

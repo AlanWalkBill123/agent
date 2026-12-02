@@ -4,5 +4,7 @@
 # - /DEPENDENTLOADFLAG:0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32): every DLL the
 #   executable imports is resolved from System32 alone, never from the
 #   executable's directory or the working directory (DLL planting).
+# - /Brepro: no link timestamp, so one commit builds the same bytes every
+#   time and a release can be compared with the build that was tested.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "link-arg=/Brepro"]
