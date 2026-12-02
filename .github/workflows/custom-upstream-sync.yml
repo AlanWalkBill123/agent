@@ -15,11 +15,14 @@
 #                           GITHUB_TOKEN triggers no workflow, so this is
 #                           explicit. The candidate runs in those workflows,
 #                           which are read-only.
-#   report     (issues, pull requests)
-#                           A summary, one tracking issue per upstream release
-#                           (comments, not new issues, on later attempts), and a
-#                           pull request to custom where the repository allows
-#                           Actions to open one.
+#   report     (statuses, issues, pull requests)
+#                           A summary, and a commit status upstream-sync/<tag>
+#                           on the custom head the attempt was made from. That
+#                           status is also what stops repeats. The run fails
+#                           (GitHub emails) when it needs you. A tracking issue
+#                           and a pull request are added where the repository
+#                           allows them: forks have Issues off by default, and
+#                           Actions may not open PRs unless permitted.
 #
 # The script always runs from the trusted custom commit, never from the
 # candidate.
@@ -64,7 +67,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: read
+      statuses: read
     outputs:
       status: ${{ steps.state.outputs.status || steps.detect.outputs.status }}
       upstream_tag: ${{ steps.detect.outputs.upstream_tag }}
@@ -87,9 +90,9 @@ jobs:
           SIMULATE_REF: ${{ inputs.simulate_ref }}
           SIMULATE_TAG: ${{ inputs.simulate_tag }}
         run: scripts/custom-upstream-sync.sh detect
-      # An attempt that stopped without a branch (conflict, workflow change)
-      # is not repeated every day: the tracking issue records which custom
-      # head it was made from, and only a new custom head tries again.
+      # An attempt is not repeated from the same custom head: its outcome is a
+      # commit status upstream-sync/<tag> on that commit. A new custom head
+      # tries again.
       - id: state
         if: steps.detect.outputs.status == 'new'
         env:
@@ -101,10 +104,9 @@ jobs:
           title="Upstream sync: $UPSTREAM_REPO $TAG"
           [ "$SIMULATION" = true ] && title="[simulation] $title"
           echo "title=$title" >> "$GITHUB_OUTPUT"
-          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label upstream-sync --json number,title \
-                -q ".[] | select(.title == \"$title\") | .number" | head -1)
-          if [ -n "$n" ] && gh issue view "$n" -R "$GITHUB_REPOSITORY" --comments --json body,comments \
-               -q '[.body] + [.comments[].body] | join("\n")' | grep -q "sync-attempt: ${CUSTOM:0:7}"; then
+          seen=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CUSTOM/statuses?per_page=100" \
+                   -q ".[] | select(.context == \"upstream-sync/$TAG\") | .state" | head -1)
+          if [ -n "$seen" ]; then
             echo "status=reported" >> "$GITHUB_OUTPUT"
           fi
       - if: always()
@@ -120,7 +122,7 @@ jobs:
             case "$STATUS" in
               none) echo "- **up to date**: nothing to do" ;;
               in-progress) echo "- **already integrated** against this custom head: see its sync branch and tracking issue" ;;
-              reported) echo "- **already attempted** from this custom head and reported in the tracking issue" ;;
+              reported) echo "- **already attempted** from this custom head: see its commit status upstream-sync/$TAG" ;;
               new) echo "- **new release**: integrating" ;;
               *) echo "- **detection failed**: see the log. This is not a 'no update'" ;;
             esac
@@ -203,6 +205,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      statuses: write
       issues: write
       pull-requests: write
     steps:
@@ -272,21 +275,44 @@ jobs:
             echo "<!-- sync-attempt: ${CUSTOM:0:7} $RESULT -->"
           } > report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
-          [ "$WANT_ISSUE" = true ] || { echo "(no issue: not requested for this run)" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
 
-          gh label create upstream-sync -R "$GITHUB_REPOSITORY" --color 0e8a16 \
-            --description "Automated upstream release synchronization" 2>/dev/null || true
-          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label upstream-sync --json number,title \
-                -q ".[] | select(.title == \"$TITLE\") | .number" | head -1)
-          if [ -n "$n" ]; then
-            gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file report.md
-          else
-            n=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --label upstream-sync --body-file report.md | sed 's#.*/##')
+          # The outcome as a commit status on the custom head: visible beside
+          # that commit, and what stops the next run from repeating it.
+          case "$RESULT/$TESTS" in
+            integrated/success) st=success; short="ready: $BRANCH" ;;
+            integrated/*) st=failure; short="compatibility tests failed: $BRANCH" ;;
+            conflict/*) st=failure; short="merge conflict: ${CONFLICTS:0:100}" ;;
+            workflow-change/*) st=failure; short="upstream workflow change needs review" ;;
+            custom-moved/*) st=""; short="" ;;
+            *) st=error; short="integration failed" ;;
+          esac
+          if [ -n "$st" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$CUSTOM" -f state="$st" \
+              -f context="upstream-sync/$TAG" -f description="${short:0:139}" -f target_url="$RUN_URL" >/dev/null
           fi
-          if [ "$RESULT" = integrated ]; then
-            if ! gh pr create -R "$GITHUB_REPOSITORY" --base custom --head "$BRANCH" \
-                 --title "$TITLE" --body "Tracking issue #$n. $state." 2>pr.err; then
-              gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body \
-                "No pull request was opened automatically ($(tr '\n' ' ' < pr.err | cut -c1-200)). Review the candidate here: https://github.com/$GITHUB_REPOSITORY/compare/custom...$BRANCH"
+
+          if [ "$WANT_ISSUE" != true ]; then
+            echo "(no issue: not requested for this run)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$(gh api "repos/$GITHUB_REPOSITORY" -q .has_issues)" != true ]; then
+            echo "(no issue: Issues are disabled in this repository; see custom/MAINTENANCE.md)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh label create upstream-sync -R "$GITHUB_REPOSITORY" --color 0e8a16 \
+              --description "Automated upstream release synchronization" 2>/dev/null || true
+            n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label upstream-sync --json number,title \
+                  -q ".[] | select(.title == \"$TITLE\") | .number" 2>/dev/null | head -1)
+            if [ -n "$n" ]; then
+              gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file report.md
+            else
+              gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --label upstream-sync --body-file report.md
             fi
           fi
+          if [ "$RESULT" = integrated ]; then
+            if gh pr create -R "$GITHUB_REPOSITORY" --base custom --head "$BRANCH" --title "$TITLE" \
+                 --body "$state. Report: $RUN_URL" 2>pr.err; then
+              echo "Pull request opened." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No pull request ($(tr '\n' ' ' < pr.err | cut -c1-160)). Compare: https://github.com/$GITHUB_REPOSITORY/compare/custom...$BRANCH" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          # Red when it needs you, so GitHub's failed-run email is the notice.
+          [ "$st" = success ] || [ -z "$st" ]
