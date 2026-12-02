@@ -1,0 +1,8 @@
+# Enhanced fork: Windows builds only.
+# - +crt-static: the C runtime is linked in, so no Visual C++ redistributable
+#   is needed on the monitored machine.
+# - /DEPENDENTLOADFLAG:0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32): every DLL the
+#   executable imports is resolved from System32 alone, never from the
+#   executable's directory or the working directory (DLL planting).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
