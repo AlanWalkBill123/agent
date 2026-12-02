@@ -1,0 +1,92 @@
+# Enhanced fork: tests the Linux agent exactly as upstream's ci.yml does (it
+# must be unchanged), and the Windows build natively on a Windows runner:
+# clippy, unit tests that read the real system, the release build, and the
+# service lifecycle and permission test. Builds and tests only; the token is
+# read-only and nothing is published. The Windows executable is kept as a
+# short-lived workflow artifact for integration tests.
+name: custom-ci
+
+on:
+  push:
+    branches: [custom, "feat/**", "fix/**", "sync/**"]
+    paths-ignore: ["**.md", "LICENSE"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: custom-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+      # This agent against the latest official hub, through the hub's own
+      # end-to-end script, as upstream's CI runs it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: monitor-probe/monitor
+          path: hub
+          sparse-checkout: scripts
+          persist-credentials: false
+      - run: cargo build --locked
+      - run: |
+          curl -fsSL -o monitor-hub https://github.com/monitor-probe/monitor/releases/latest/download/monitor-hub-x86_64-unknown-linux-musl
+          chmod +x monitor-hub
+      - run: hub/scripts/e2e.sh ./monitor-hub target/debug/monitor-agent
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
+        with:
+          components: clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # --nocapture: the live test prints every adapter with the rule's verdict.
+      - run: cargo test --locked -- --nocapture
+      - run: cargo build --release --locked
+      - name: Executable checks
+        shell: pwsh
+        run: |
+          $exe = 'target\release\monitor-agent.exe'
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'not an x86-64 executable' }
+          & $exe version
+          & $exe diag
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "sha256 $hash" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          Copy-Item $exe monitor-agent-x86_64-pc-windows-msvc.exe
+          "$hash  monitor-agent-x86_64-pc-windows-msvc.exe" | Set-Content -NoNewline sha256sums.txt
+      - name: Service lifecycle and permissions
+        shell: pwsh
+        run: ./scripts/windows-service-test.ps1 -Exe target\release\monitor-agent.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monitor-agent-windows
+          path: |
+            monitor-agent-x86_64-pc-windows-msvc.exe
+            sha256sums.txt
+          retention-days: 14

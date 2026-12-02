@@ -1,6 +1,14 @@
 //! monitor-agent: reports one Linux host to a monitor hub over WebSocket.
 
+#[cfg(not(windows))]
 mod collect;
+// Enhanced fork: Windows has its own collector with the same interface, and a
+// service wrapper around `run`. Everything else in this file is shared.
+#[cfg(windows)]
+#[path = "windows/collect.rs"]
+mod collect;
+#[cfg(windows)]
+mod windows;
 
 use std::time::Duration;
 
@@ -237,9 +245,18 @@ fn remaining(last_frame: Instant) -> Duration {
     HUB_SILENCE.saturating_sub(last_frame.elapsed())
 }
 
+#[cfg(not(windows))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let args = parse_args()?;
+    run(parse_args()?).await
+}
+
+#[cfg(windows)]
+fn main() -> Result<()> {
+    windows::main()
+}
+
+async fn run(args: Args) -> Result<()> {
     let url = ws_url(&args.server, args.insecure)?;
     // Reported once at startup. install.sh hardens this unit with
     // ProtectHome=yes and a user of its own, which keep some disks out of the
