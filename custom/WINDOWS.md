@@ -156,10 +156,21 @@ hub (v1.6.0-custom.1) through a disposable node:
     further deduplication was added.
   - Not verified on that VPS: the traffic the hub finally booked. CI checks
     hub booking against a known download on a GitHub runner.
-- **`virt` read `none` there**, with release candidates up to `e6f376e`.
-  Fixed in the following commit: VMware's firmware string is now among the
-  hints (see `virt` above). Confirmation on the VPS is pending, as is reboot
-  persistence.
+- **`virt` read `none` there** with candidates up to `e6f376e`. It was fixed
+  in `e74f3c8`, which was released as `custom-v1.3.0.1`, and confirmed on the
+  VPS:
+  ```
+  virt=vmware hypervisor_bit=1 leaf_40000000="Microsoft Hv" max_leaf=0x4000000c leaf_40000100="\0\0\0\0\0\0\0\0\0\0\0\0" root_partition=1 firmware="VMware, Inc." / "VMware20,1"
+  ```
+  This is a VMware VM whose Windows runs its own hypervisor, so only the
+  firmware names VMware.
+- **Also confirmed on the VPS with `custom-v1.3.0.1`:**
+  - SHA-256 check and in-place upgrade, with configuration and token kept
+  - LocalService, automatic start, connection to the hub
+  - one-click installation through hub `v1.6.0-custom.2` (production
+    acceptance)
+- **Not verified on a real VPS:** persistence across a reboot, and the
+  hub's booked traffic total.
 
 ## Acceptance test on a VPS (disposable node)
 
