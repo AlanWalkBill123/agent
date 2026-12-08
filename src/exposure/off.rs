@@ -18,6 +18,8 @@ impl Exposure {
 
     pub fn start_session(&mut self) {}
 
+    pub fn hub_reads(&mut self, _yes: bool) {}
+
     pub async fn wait(&self) {
         std::future::pending().await
     }

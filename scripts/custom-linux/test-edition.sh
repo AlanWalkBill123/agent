@@ -34,8 +34,9 @@ running() {
 	if [ "$INIT" = systemd ]; then systemctl is-active --quiet monitor-agent; else pidof monitor-agent >/dev/null; fi
 }
 
-# bundle DIR FROM [edition] [key] [arch-claimed]: a release as custom-linux-build
-# makes it, signed as the owner would, of the binary in W/FROM.
+# bundle DIR FROM [edition] [key] [arch-claimed] [key-claimed]: a release as
+# custom-linux-build makes it, signed as the owner would, of the binary in
+# W/FROM. The manifest names the signing key unless another is claimed.
 bundle() {
 	d=$W/$1
 	rm -rf "$d"
@@ -47,6 +48,7 @@ bundle() {
 	key=${4:-key}
 	pubkey=pub
 	[ "$key" = key ] || pubkey=otherpub
+	[ -z "${6:-}" ] || pubkey=$6
 	"$HERE/release.sh" manifest "$d" "$arch" "$version" "$COMMIT" 2026-12-08T00:00:00Z \
 		"$("$HERE/release.sh" key-id "$W/$pubkey.pem")" "${3:-$EDITION}"
 	openssl pkeyutl -sign -inkey "$W/$key.pem" -rawin -in "$d/$NAME-$arch.manifest" -out "$d/$NAME-$arch.manifest.sig"
@@ -84,6 +86,13 @@ bundle prodedition v1 custom-linux
 other_arch=x86_64
 [ "$ARCH" = x86_64 ] && other_arch=aarch64
 bundle wrongarch v1 "$EDITION" key "$other_arch"
+# Claims the trusted key's id, but is signed by the other key.
+bundle forged v1 "$EDITION" other "" pub
+# Named for this machine, but the manifest inside says the other architecture.
+bundle otherarch v1 "$EDITION" key "$other_arch"
+for f in "$NAME-$other_arch.manifest" "$NAME-$other_arch.manifest.sig" "$NAME-$other_arch-unknown-linux-musl"; do
+	mv "$W/otherarch/$f" "$W/otherarch/$(echo "$f" | sed "s/$other_arch/$ARCH/")"
+done
 bundle tampered v1
 printf 'x' >>"$W/tampered/$NAME-$ARCH-unknown-linux-musl"
 bundle badinstaller v1
@@ -97,6 +106,8 @@ refused "first switch, the untrusted key offered as trusted (manifest names anot
 refused "first switch, binary altered after signing" sh "$W/tampered/install-custom.sh" --first-install --trust-key "$W/pub.pem"
 refused "first switch, installer altered after signing" sh "$W/badinstaller/install-custom.sh" --first-install --trust-key "$W/pub.pem"
 refused "first switch, manifest for another architecture" sh "$W/wrongarch/install-custom.sh" --first-install --trust-key "$W/pub.pem"
+refused "first switch, manifest naming the trusted key but signed by another" sh "$W/forged/install-custom.sh" --first-install --trust-key "$W/pub.pem"
+refused "first switch, this machine's file names around another architecture's manifest" sh "$W/otherarch/install-custom.sh" --first-install --trust-key "$W/pub.pem"
 refused "first switch, production edition named by a test release" sh "$W/prodedition/install-custom.sh" --first-install --trust-key "$W/pub.pem"
 refused "first switch, wrong manifest hash" sh "$W/good1/install-custom.sh" --first-install --manifest-sha256 "$(printf '0%.0s' $(seq 64))"
 
@@ -104,14 +115,16 @@ sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/pub.pem"
 version_is "1.3.0.1 $EDITION"
 [ "$(sha256sum "$SVC" | cut -d' ' -f1)" = "$UNIT_BEFORE" ] || fail "the service definition changed"
 running || fail "custom agent not running"
-user=$(ps -o user= -p "$(pidof monitor-agent | cut -d' ' -f1)" 2>/dev/null || ps -o user,comm | awk '$2=="monitor-agent"{print $1; exit}')
-[ "$user" = monitor-agent ] || fail "the agent runs as '$user'"
-pass "first switch to 1.3.0.1 verified with the independent key; service unchanged; runs as $user"
+uid=$(awk '/^Uid:/ { print $2 }' "/proc/$(pidof monitor-agent | cut -d' ' -f1)/status")
+[ "$uid" = "$(id -u monitor-agent)" ] || fail "the agent runs as uid $uid"
+pass "first switch to 1.3.0.1 verified with the independent key; service unchanged; runs as monitor-agent (uid $uid)"
 
 # ---- upgrades: the installed agent verifies its successor ----
 refused "upgrade signed by an untrusted key" sh -c "$BIN verify-release '$W/wrongkey/$NAME-$ARCH.manifest' && sh '$W/wrongkey/install-custom.sh'"
 refused "upgrade with an altered binary" sh "$W/tampered/install-custom.sh"
 refused "upgrade with another architecture's manifest" sh "$W/wrongarch/install-custom.sh"
+refused "upgrade naming the trusted key but signed by another" sh "$W/forged/install-custom.sh"
+refused "upgrade with another architecture's manifest under this machine's names" sh "$W/otherarch/install-custom.sh"
 refused "upgrade to a production-edition manifest" sh "$W/prodedition/install-custom.sh"
 "$BIN" verify-release "$W/good2/$NAME-$ARCH.manifest"
 sh "$W/good2/install-custom.sh"

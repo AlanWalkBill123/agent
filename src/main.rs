@@ -176,6 +176,10 @@ fn notify(method: &str, params: serde_json::Value) -> Message {
 struct Capabilities {
     #[serde(default)]
     sticky: Vec<String>,
+    /// Enhanced fork (Phase 11): present when the hub reads exposure
+    /// messages. Without it none are sent, whatever this node enabled.
+    #[serde(default)]
+    exposure: Option<serde_json::Value>,
 }
 
 /// The report fields the hub has declared it fills in while unchanged, and the
@@ -518,6 +522,7 @@ async fn session(
                             } else if rpc.method == "capabilities" {
                                 if let Ok(caps) = serde_json::from_value::<Capabilities>(rpc.params) {
                                     sticky = Sticky::new(caps.sticky);
+                                    exposure.hub_reads(caps.exposure.is_some());
                                 }
                             } else if rpc.method == "exposure.resync" {
                                 // Enhanced fork: the hub lacks the snapshot a

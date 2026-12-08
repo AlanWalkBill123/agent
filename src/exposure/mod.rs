@@ -42,6 +42,7 @@ pub const MIN_SPACING: Duration = Duration::from_secs(5 * 60);
 /// Distinct endpoints kept per collection; more marks it partial.
 pub const MAX_ENDPOINTS: usize = 1024;
 /// A collection that has read for this long stops and is marked partial.
+#[cfg_attr(windows, allow(dead_code))]
 pub const TIME_LIMIT: Duration = Duration::from_secs(2);
 /// A serialized snapshot stays under this, well inside the 64 KiB frame both
 /// sides accept (`MAX_MESSAGE`). 1,024 worst-case IPv6 entries take 59 KiB.
@@ -83,6 +84,7 @@ pub struct Endpoint {
 /// How a collection went, as a whole. Only `Ok` is complete; the hub treats
 /// every other state as unknown for anything not seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, allow(dead_code))]
 pub enum Status {
     /// Every source read whole and the view is of this agent's own network
     /// namespace. Possibly empty.
@@ -322,6 +324,8 @@ pub struct Exposure {
     full_sent_at: Option<Instant>,
     /// The hub asked for a full snapshot that the spacing held back.
     resync_owed: bool,
+    /// This connection's hub announced that it reads exposure messages.
+    hub: bool,
     due: Instant,
 }
 
@@ -342,6 +346,7 @@ impl Exposure {
             sent_digest: None,
             full_sent_at: None,
             resync_owed: false,
+            hub: false,
             due: Instant::now(),
         }
     }
@@ -356,17 +361,27 @@ impl Exposure {
         }
     }
 
-    /// A new connection: the first exposure message on it is always a full
-    /// snapshot, a few seconds after the hello.
+    /// A new connection: nothing is sent until its hub says it reads
+    /// exposure messages; then the first is always a full snapshot.
     pub fn start_session(&mut self) {
         self.sent_digest = None;
         self.resync_owed = false;
-        self.due = Instant::now() + Duration::from_secs(2);
+        self.hub = false;
     }
 
-    /// Resolves when the next exposure message is due; never while disabled.
+    /// The hub's `capabilities`: whether it reads exposure messages. An
+    /// official hub, or an older fork hub, does not, and receives none.
+    pub fn hub_reads(&mut self, yes: bool) {
+        if yes && !self.hub {
+            self.due = Instant::now() + Duration::from_secs(2);
+        }
+        self.hub = yes;
+    }
+
+    /// Resolves when the next exposure message is due; never while disabled
+    /// or before the hub has said it reads them.
     pub async fn wait(&self) {
-        if self.enabled {
+        if self.enabled && self.hub {
             tokio::time::sleep_until(self.due).await
         } else {
             std::future::pending().await
@@ -377,7 +392,7 @@ impl Exposure {
     /// to). Granted at once unless one went out within [`MIN_SPACING`], in
     /// which case it rides on the next collection.
     pub fn resync(&mut self) -> Option<Message> {
-        if !self.enabled {
+        if !self.enabled || !self.hub {
             return None;
         }
         let last = self.last.as_ref()?;
@@ -394,7 +409,7 @@ impl Exposure {
     /// returns the message to send. `local` is this connection's own address,
     /// for the self-check.
     pub fn tick(&mut self, local: Option<SocketAddr>) -> Option<Message> {
-        if !self.enabled {
+        if !self.enabled || !self.hub {
             return None;
         }
         let recent = self.collected_at.is_some_and(|t| t.elapsed() < MIN_SPACING);
@@ -548,12 +563,17 @@ mod tests {
     async fn a_session_starts_with_a_snapshot_then_sends_fresh_until_something_changes() {
         let mut x = Exposure::new(true);
         x.start_session();
+        assert!(x.tick(None).is_none(), "nothing before the hub says it reads them");
+        let silent = tokio::time::timeout(Duration::from_secs(3600), x.wait()).await;
+        assert!(silent.is_err(), "an official hub never gets one");
+        x.hub_reads(true);
         let first = x.tick(None).unwrap().into_text().unwrap();
         assert!(first.contains("exposure.snapshot"));
         assert_eq!(x.seq, 1);
         // Inside MIN_SPACING a reconnect resends the same collection rather
         // than collecting again.
         x.start_session();
+        x.hub_reads(true);
         let again = x.tick(None).unwrap().into_text().unwrap();
         assert!(again.contains("exposure.snapshot") && again.contains("\"seq\":1"));
         tokio::time::advance(INTERVAL).await;
