@@ -38,6 +38,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # Enhanced fork (Phase 11): the custom Linux edition, with the
+      # repository's keys and with throwaway test keys.
+      - run: cargo clippy --locked --all-targets --features custom-linux -- -D warnings
+      - run: cargo test --locked --features custom-linux
+      - run: |
+          export MONITOR_TEST_RELEASE_KEYS=$(printf '%064x' 1)
+          cargo clippy --locked --all-targets --features test-keys -- -D warnings
+          cargo test --locked --features test-keys
       # The upstream sync logic, against throwaway local repositories.
       - run: scripts/custom-upstream-sync.test.sh
 
@@ -54,6 +62,51 @@ jobs:
           curl -fsSL -o monitor-hub https://github.com/monitor-probe/monitor/releases/latest/download/monitor-hub-x86_64-unknown-linux-musl
           chmod +x monitor-hub
       - run: hub/scripts/e2e.sh ./monitor-hub target/debug/monitor-agent
+
+  # Enhanced fork (Phase 11): the custom Linux edition installed for real, as
+  # root on disposable runners of both architectures, with throwaway keys:
+  # the official agent first, then the verified switch, upgrade, rollback,
+  # every refusal, exposure collection as monitor-agent under the unit's
+  # restrictions, and the way back to the official agent. Then the same under
+  # OpenRC in an Alpine container.
+  custom-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: monitor-probe/monitor
+          path: hub
+          sparse-checkout: install.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: arch
+        run: echo "target=$(uname -m)-unknown-linux-musl" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
+        with:
+          targets: ${{ steps.arch.outputs.target }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      - name: Throwaway keys and builds
+        run: |
+          scripts/custom-linux/ci-build.sh "$RUNNER_TEMP/work" hub/install.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install, upgrade, rollback and refusals (systemd)
+        run: sudo scripts/custom-linux/test-edition.sh "$RUNNER_TEMP/work"
+      - name: The same under OpenRC (Alpine container)
+        run: |
+          sudo systemctl stop monitor-agent || true
+          docker run --rm -v "$RUNNER_TEMP/work:/work" -v "$PWD/scripts:/scripts:ro" alpine:3.22 sh -euc '
+            apk add -q openrc openssl python3 coreutils
+            printf "rc_sys=\"docker\"\nrc_provide=\"loopback net\"\n" >> /etc/rc.conf
+            mkdir -p /run/openrc && touch /run/openrc/softlevel
+            openrc default >/dev/null 2>&1 || true
+            /scripts/custom-linux/test-edition.sh /work'
 
   windows:
     runs-on: windows-latest

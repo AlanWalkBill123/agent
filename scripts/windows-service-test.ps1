@@ -124,6 +124,23 @@ if ($cfg -notmatch 'MONITOR_INTERVAL=3' -or $cfg -notmatch "MONITOR_TOKEN=$Token
 AssertOnly $Config @{ 'NT SERVICE\monitor-agent' = '^Read, Synchronize$' }
 Pass 'reconfigure: interval changed, token kept, permissions kept'
 
+# ---- exposure collection: off unless an Administrator switches it on ----
+if ($cfg -notmatch 'MONITOR_EXPOSURE=0') { Fail "exposure collection is not off by default: $cfg" }
+Run @('install', '--exposure', 'on') | Out-Null
+$cfg = Get-Content $Config -Raw
+if ($cfg -notmatch 'MONITOR_EXPOSURE=1' -or $cfg -notmatch "MONITOR_TOKEN=$Token" -or $cfg -notmatch 'MONITOR_INTERVAL=3') { Fail "exposure on: $cfg" }
+AssertOnly $Config @{ 'NT SERVICE\monitor-agent' = '^Read, Synchronize$' }
+WaitFor { (LogText) -match 'exposure collection is enabled on this node' } 'the exposure notice in the service log'
+if ((Svc).StartName -ne 'NT AUTHORITY\LocalService') { Fail 'the account changed' }
+$privs = sc.exe qprivs $Name | Out-String
+if (@($privs -split "`n" | Where-Object { $_ -match 'Se\w+Privilege' }).Count -ne 1) { Fail "privileges changed: $privs" }
+Run @('install') | Out-Null
+if ((Get-Content $Config -Raw) -notmatch 'MONITOR_EXPOSURE=1') { Fail 'an upgrade dropped the exposure setting' }
+if ((Run @('status')) -notmatch 'exposure collection: on') { Fail 'status does not show exposure' }
+Run @('install', '--exposure', 'off') | Out-Null
+if ((Get-Content $Config -Raw) -notmatch 'MONITOR_EXPOSURE=0') { Fail 'exposure off' }
+Pass 'exposure: off by default; on and off only through install by an Administrator; kept by upgrades; account and privileges unchanged'
+
 # ---- uninstall, reinstall, uninstall ----
 $script:Current = $Installed
 Run @('uninstall') | Write-Host

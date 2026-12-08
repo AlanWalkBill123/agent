@@ -21,11 +21,24 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 if-addrs = "0.15.0"
+# Enhanced fork: the custom Linux edition's manifest signatures and digests.
+# The same ring rustls already links; the default build does not enable it.
+ring = { version = "0.17", optional = true }
+
+# Enhanced fork (Phase 11): the custom Linux edition, built only on request.
+# The default build is upstream's agent; see custom/LINUX.md.
+[features]
+custom-linux = ["dep:ring"]
+# Throwaway keys named by MONITOR_TEST_RELEASE_KEYS at build time, instead of
+# custom/keys/release.keys. Only CI and local tests build it; it reports the
+# edition custom-linux-test, which no production manifest names.
+test-keys = ["custom-linux"]
 
 # Enhanced fork: native Windows support (src/windows/). The version is the one
 # tokio already brings in on Windows, so no new crate enters the build there;
 # the Linux build is unaffected.
 [target.'cfg(windows)'.dependencies]
+ring = "0.17"
 windows-sys = { version = "0.61", features = [
     "Wdk_System_SystemInformation",
     "Wdk_System_SystemServices",

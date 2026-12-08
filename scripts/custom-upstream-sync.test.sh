@@ -49,9 +49,10 @@ git --git-dir="$T/origin.git" symbolic-ref HEAD refs/heads/main
 git clone -q -b main "$T/origin.git" "$T/work"
 cd "$T/work"
 git checkout -q -b custom
-mkdir -p custom src/windows
+mkdir -p custom src/windows src/custom
 printf 'repo=up/demo\ntag=v1.6.0\ncommit=%s\n' "$(git -C "$T/upstream" rev-parse v1.6.0)" >custom/UPSTREAM
 printf 'pub const WINDOWS_REVISION: &str = "3";\npub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "3");\n' >src/windows/mod.rs
+printf 'pub const LINUX_REVISION: &str = "2";\npub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "2");\n' >src/custom/mod.rs
 echo "custom feature" >custom/feature.txt
 git add -A && git commit -qm "custom work"
 git push -q origin custom
@@ -120,6 +121,7 @@ run integrate
 git ls-remote --exit-code origin "refs/heads/$BRANCH" >/dev/null || fail "sync branch not pushed"
 grep -q "^tag=v1.7.0$" custom/UPSTREAM || fail "baseline not recorded"
 grep -q 'WINDOWS_REVISION: &str = "1"' src/windows/mod.rs && grep -q '".", "1");' src/windows/mod.rs || fail "revision not reset"
+grep -q 'LINUX_REVISION: &str = "1"' src/custom/mod.rs && grep -q '".", "1");' src/custom/mod.rs || fail "custom Linux revision not reset"
 git merge-base --is-ancestor "$UPSTREAM_COMMIT" HEAD || fail "upstream ancestry lost"
 [ "$(git rev-parse origin/custom)" = "$CUSTOM_SHA" ] || fail "custom was changed"
 [ "$(git rev-parse "$(get candidate_sha)")" = "$(git rev-parse HEAD)" ] || fail "candidate sha"

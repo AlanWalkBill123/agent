@@ -250,6 +250,7 @@ dependencies = [
  "anyhow",
  "futures-util",
  "if-addrs",
+ "ring",
  "rustix",
  "rustls",
  "serde",

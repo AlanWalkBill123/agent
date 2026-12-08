@@ -155,6 +155,12 @@ cmd_integrate() {
             s/^\(pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", \)".*");/\1"1");/' src/windows/mod.rs
     note="$note; Windows build revision back to 1 for $after_version"
   fi
+  # Enhanced fork (Phase 11): the custom Linux edition's revision likewise.
+  if [ -f src/custom/mod.rs ] && [ "$after_version" != "$before_version" ]; then
+    sed -i 's/^pub const LINUX_REVISION: &str = ".*";/pub const LINUX_REVISION: \&str = "1";/;
+            s/^\(pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", \)".*");/\1"1");/' src/custom/mod.rs
+    note="$note; custom Linux revision back to 1"
+  fi
   out cargo_version "$after_version"
   git add -A
   git commit --quiet -m "sync: $note"

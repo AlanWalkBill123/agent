@@ -1,0 +1,9 @@
+# Enhanced fork: the public keys the custom Linux edition trusts for its own
+# upgrades (custom/LINUX.md, "Keys"). Compiled into every production build of
+# the edition; a build with no key here refuses every release it is asked to
+# verify, and custom-linux-build refuses to build a release from it.
+#
+# One key per line: <64 hex digits of the raw Ed25519 public key> <current|next> <date added>
+# The key id the manifests name is the first 16 hex digits of the key's SHA-256.
+#
+# No production key has been generated yet (Phase 11 stops before that step).

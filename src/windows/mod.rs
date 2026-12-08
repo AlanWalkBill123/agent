@@ -31,8 +31,8 @@ use crate::{collect, Args};
 /// on, then the Windows build's own revision. Digits and dots only, so the
 /// hub's version comparison orders it (`1.3.0.1` after `1.3.0`, before
 /// `1.3.1`). Cargo.toml keeps upstream's SemVer.
-pub const WINDOWS_REVISION: &str = "1";
-pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "1");
+pub const WINDOWS_REVISION: &str = "2";
+pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "2");
 
 pub const SERVICE_NAME: &str = "monitor-agent";
 
@@ -53,6 +53,8 @@ pub fn main() -> Result<()> {
             Ok(())
         }
         Some("diag") => diagnostics(&args.collect::<Vec<_>>()),
+        // Enhanced fork (Phase 11): one exposure collection, printed.
+        Some("exposure-check") => crate::exposure::check(),
         Some("help" | "-h" | "--help") | None => {
             usage();
             Ok(())
@@ -67,6 +69,7 @@ fn usage() {
         "monitor-agent {AGENT_VERSION} for Windows\n\n\
          Run as a Windows Service (from an elevated PowerShell):\n  \
            monitor-agent.exe install --server <url> [--interval <secs>] [--iface <list>] [--insecure]\n                        \
+           [--exposure on|off]  collect listening ports for the hub (off by default)\n                        \
            the token is read from the MONITOR_TOKEN environment variable, or --token\n  \
            monitor-agent.exe install          upgrade or repair, keeping the saved configuration\n  \
            monitor-agent.exe start | stop | status | uninstall\n\n\
@@ -74,7 +77,8 @@ fn usage() {
            monitor-agent.exe --server <url> --token <token> [--interval <secs>] [--iface <list>]\n\n\
          Inspect:\n  \
            monitor-agent.exe version\n  \
-           monitor-agent.exe diag [--iface <list>]   what would be reported, and which adapters count\n"
+           monitor-agent.exe diag [--iface <list>]   what would be reported, and which adapters count\n  \
+           monitor-agent.exe exposure-check          the listening ports collection would report\n"
     );
 }
 

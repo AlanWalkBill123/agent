@@ -1,0 +1,166 @@
+# Enhanced fork (Phase 11): stage 1 of a custom Linux edition release
+# (custom/LINUX.md, "Releasing"). Builds and attests the exact artifacts and
+# stops: nothing is signed, tagged or published here.
+#
+# 1. This workflow (manual): the full custom-ci, then both musl binaries with
+#    the production keys in custom/keys/release.keys, the installer, one
+#    unsigned manifest per architecture, and a GitHub build-provenance
+#    attestation of every file. Kept as the workflow artifact
+#    `custom-linux-release`.
+# 2. The owner, offline: downloads that artifact, verifies the attestations
+#    and hashes, and signs each manifest with the offline key.
+# 3. custom-linux-publish (manual, protected `release` environment): given
+#    this run's id and the two signatures, verifies everything again and
+#    publishes exactly these files.
+#
+# The signing key never reaches GitHub. Without a production key in
+# custom/keys/release.keys this workflow refuses to run.
+name: custom-linux-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Custom Linux build number N (must equal LINUX_REVISION in src/custom/mod.rs)"
+        required: true
+      confirm:
+        description: "Type the tag that will be published, e.g. custom-linux-v1.3.0.1"
+        required: true
+      key:
+        description: "The key that will sign: current, or next during a rotation"
+        required: true
+        default: current
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: custom-linux-release
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.names.outputs.tag }}
+      version: ${{ steps.names.outputs.version }}
+      key: ${{ steps.names.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: names
+        env:
+          RELEASE: ${{ inputs.release }}
+          CONFIRM: ${{ inputs.confirm }}
+          ROLE: ${{ inputs.key }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [ "$GITHUB_REF" = refs/heads/custom ] || { echo "::error::release only from custom, not $GITHUB_REF"; exit 1; }
+          [[ "$RELEASE" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::release number must be a positive integer"; exit 1; }
+          [[ "$ROLE" =~ ^(current|next)$ ]] || { echo "::error::key is current or next"; exit 1; }
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected Cargo version $V"; exit 1; }
+          grep -q "^pub const LINUX_REVISION: &str = \"$RELEASE\";" src/custom/mod.rs &&
+            grep -q "^pub const AGENT_VERSION: &str = concat!(env!(\"CARGO_PKG_VERSION\"), \".\", \"$RELEASE\");" src/custom/mod.rs ||
+            { echo "::error::src/custom/mod.rs does not build revision $RELEASE"; exit 1; }
+          TAG="custom-linux-v$V.$RELEASE"
+          [ "$CONFIRM" = "$TAG" ] || { echo "::error::confirmation '$CONFIRM' does not match $TAG"; exit 1; }
+          [ -s "custom/notes/$TAG.md" ] || { echo "::error::custom/notes/$TAG.md (the release notes) is missing"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already exists; releases are never replaced"; exit 1
+          fi
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/custom-linux-v" -q '.[].ref' | sed 's#refs/tags/custom-linux-v##')
+          last=$(printf '%s\n' $tags | awk -F. -v b="$V" '$1"."$2"."$3 == b { if ($4 > n) n = $4 } END { print n + 0 }')
+          [ "$RELEASE" -eq $((last + 1)) ] || { echo "::error::the next release of $V is $((last + 1)), not $RELEASE"; exit 1; }
+          # The production key that will sign, and its public key file for
+          # verifiers that are not this binary (a first install, the publish job).
+          HEX=$(grep -v '^#' custom/keys/release.keys | awk -v r="$ROLE" '$2 == r { print $1 }' | head -1)
+          [ -n "$HEX" ] || { echo "::error::custom/keys/release.keys has no $ROLE key: the production key has not been set up"; exit 1; }
+          ID=$(printf '%s' "$HEX" | xxd -r -p | sha256sum | cut -c1-16)
+          [ -s "custom/keys/$ID.pem" ] || { echo "::error::custom/keys/$ID.pem is missing"; exit 1; }
+          [ "$(scripts/custom-linux/release.sh key-id "custom/keys/$ID.pem")" = "$ID" ] ||
+            { echo "::error::custom/keys/$ID.pem is not the key listed in release.keys"; exit 1; }
+          { echo "tag=$TAG"; echo "version=$V.$RELEASE"; echo "key=$ID"; } >> "$GITHUB_OUTPUT"
+          echo "Will build $TAG ($V.$RELEASE) from $GITHUB_SHA for signing with key $ID ($ROLE)" >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    needs: guard
+    uses: ./.github/workflows/custom-ci.yml
+
+  build:
+    needs: [guard, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.guard.outputs.tag }}
+      VERSION: ${{ needs.guard.outputs.version }}
+      KEY: ${{ needs.guard.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
+        with:
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+      # As upstream's release.yml builds the official agent.
+      - run: cargo install --locked cross --version 0.2.5
+      - name: Build
+        run: |
+          set -eu
+          mkdir dist
+          for arch in x86_64 aarch64; do
+            cross build --release --locked --target "$arch-unknown-linux-musl" --features custom-linux
+            cp "target/$arch-unknown-linux-musl/release/monitor-agent" "dist/monitor-agent-custom-$arch-unknown-linux-musl"
+          done
+          cp scripts/custom-linux/install-custom.sh dist/
+          grep -qx 'EDITION_EXPECTED="custom-linux"' dist/install-custom.sh || { echo "::error::the installer is not the production edition's"; exit 1; }
+          out=$(dist/monitor-agent-custom-x86_64-unknown-linux-musl version)
+          echo "$out"
+          [[ "$out" == "monitor-agent $VERSION (custom-linux build "* ]] || { echo "::error::the binary reports: $out"; exit 1; }
+          [[ "$out" == *"production keys: "*"$KEY"* ]] || { echo "::error::the binary does not carry production key $KEY"; exit 1; }
+          BUILT=$(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%dT%H:%M:%SZ)
+          for arch in x86_64 aarch64; do
+            scripts/custom-linux/release.sh manifest dist "$arch" "$VERSION" "$GITHUB_SHA" "$BUILT" "$KEY"
+          done
+          (cd dist && sha256sum monitor-agent-custom-* install-custom.sh > sha256sums.txt)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/monitor-agent-custom-x86_64-unknown-linux-musl
+            dist/monitor-agent-custom-aarch64-unknown-linux-musl
+            dist/install-custom.sh
+            dist/monitor-agent-custom-x86_64.manifest
+            dist/monitor-agent-custom-aarch64.manifest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: custom-linux-release
+          path: dist/
+          retention-days: 30
+      - name: Summary
+        run: |
+          {
+            echo "## $TAG built, unsigned"
+            echo
+            echo "Run id: \`$GITHUB_RUN_ID\` · commit \`$GITHUB_SHA\` · key \`$KEY\`"
+            echo
+            echo '```'
+            cat dist/sha256sums.txt
+            echo '```'
+            for arch in x86_64 aarch64; do
+              echo "### monitor-agent-custom-$arch.manifest"
+              echo '```'
+              cat "dist/monitor-agent-custom-$arch.manifest"
+              echo '```'
+            done
+            echo "Next: sign offline (custom/LINUX.md, \"Releasing\"), then run custom-linux-publish with run id $GITHUB_RUN_ID."
+          } >> "$GITHUB_STEP_SUMMARY"

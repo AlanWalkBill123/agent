@@ -1,0 +1,165 @@
+# Enhanced fork (Phase 11): stage 3 of a custom Linux edition release
+# (custom/LINUX.md, "Releasing"). Publishes exactly the files a
+# custom-linux-build run produced, once the owner's offline signatures of its
+# manifests verify.
+#
+# - `verify` (read-only): the run must be a successful custom-linux-build of
+#   `custom` in this repository; every file must carry that workflow's
+#   build-provenance attestation; each signature must verify with the public
+#   key the build commit lists, and the release's own binary must accept it
+#   too; the manifests must name that commit and the confirmed tag.
+# - `publish` waits for approval in the protected `release` environment and
+#   creates the tag at the build commit with the verified files.
+#
+# Signatures are public data, so they travel as inputs (base64). No private
+# key is ever given to GitHub.
+name: custom-linux-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The custom-linux-build run id"
+        required: true
+      confirm:
+        description: "Type the tag that will be published, e.g. custom-linux-v1.3.0.1"
+        required: true
+      sig_x86_64:
+        description: "base64 of monitor-agent-custom-x86_64.manifest.sig"
+        required: true
+      sig_aarch64:
+        description: "base64 of monitor-agent-custom-aarch64.manifest.sig"
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: custom-linux-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.run.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run_id }}
+      TAG: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: run
+        name: The build run
+        run: |
+          set -eu
+          [ "$GITHUB_REF" = refs/heads/custom ] || { echo "::error::publish only from custom"; exit 1; }
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::run id is a number"; exit 1; }
+          [[ "$TAG" =~ ^custom-linux-v([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::tag is custom-linux-vX.Y.Z.N"; exit 1; }
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          [ "$(jq -r .path run.json)" = .github/workflows/custom-linux-build.yml ] || { echo "::error::run $RUN is not custom-linux-build"; exit 1; }
+          [ "$(jq -r .head_branch run.json)" = custom ] || { echo "::error::run $RUN did not build custom"; exit 1; }
+          [ "$(jq -r .conclusion run.json)" = success ] || { echo "::error::run $RUN did not succeed"; exit 1; }
+          [ "$(jq -r .repository.full_name run.json)" = "$GITHUB_REPOSITORY" ] || { echo "::error::run $RUN is from another repository"; exit 1; }
+          echo "sha=$(jq -r .head_sha run.json)" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already exists; releases are never replaced"; exit 1
+          fi
+      - name: The artifacts and their provenance
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+        run: |
+          set -eu
+          gh run download "$RUN" -n custom-linux-release -D dist --repo "$GITHUB_REPOSITORY"
+          (cd dist && sha256sum -c sha256sums.txt)
+          for f in dist/monitor-agent-custom-x86_64-unknown-linux-musl dist/monitor-agent-custom-aarch64-unknown-linux-musl \
+                   dist/install-custom.sh dist/monitor-agent-custom-x86_64.manifest dist/monitor-agent-custom-aarch64.manifest; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/custom-linux-build.yml" \
+              --source-ref refs/heads/custom --source-digest "$SHA" >/dev/null
+            echo "provenance verified: $f"
+          done
+      - name: The owner's signatures
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+          VERSION: ${{ steps.run.outputs.version }}
+          SIG_X86_64: ${{ inputs.sig_x86_64 }}
+          SIG_AARCH64: ${{ inputs.sig_aarch64 }}
+        run: |
+          set -eu
+          printf '%s' "$SIG_X86_64" | base64 -d > dist/monitor-agent-custom-x86_64.manifest.sig
+          printf '%s' "$SIG_AARCH64" | base64 -d > dist/monitor-agent-custom-aarch64.manifest.sig
+          for arch in x86_64 aarch64; do
+            m="dist/monitor-agent-custom-$arch.manifest"
+            [ "$(sed -n 's/^commit //p' "$m")" = "$SHA" ] || { echo "::error::$m names another commit"; exit 1; }
+            [ "$(sed -n 's/^version //p' "$m")" = "$VERSION" ] || { echo "::error::$m is not version $VERSION"; exit 1; }
+            ID=$(sed -n 's/^key //p' "$m")
+            # The key as the build commit lists it, never as this branch does now.
+            git show "$SHA:custom/keys/release.keys" | grep -v '^#' | awk '{print $1}' | while read -r hex; do
+              [ "$(printf '%s' "$hex" | xxd -r -p | sha256sum | cut -c1-16)" = "$ID" ] && echo found
+            done | grep -q found || { echo "::error::key $ID is not in release.keys at $SHA"; exit 1; }
+            git show "$SHA:custom/keys/$ID.pem" > "key-$ID.pem"
+            scripts/custom-linux/release.sh verify dist "$arch" "key-$ID.pem"
+          done
+          # The release's own binary, with the keys compiled into it, as a node does.
+          chmod +x dist/monitor-agent-custom-x86_64-unknown-linux-musl
+          dist/monitor-agent-custom-x86_64-unknown-linux-musl verify-release dist/monitor-agent-custom-x86_64.manifest
+          (cd dist && sha256sum monitor-agent-custom-* install-custom.sh > sha256sums.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: custom-linux-verified
+          path: dist/
+          retention-days: 7
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Protected: required reviewer, deployments from `custom` only.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.confirm }}
+      SHA: ${{ needs.verify.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: custom-linux-verified
+          path: dist
+      - name: GitHub release
+        run: |
+          set -eu
+          (cd dist && sha256sum -c sha256sums.txt)
+          ID=$(sed -n 's/^key //p' dist/monitor-agent-custom-x86_64.manifest)
+          {
+            echo "- **Custom Linux edition:** ${TAG#custom-linux-v} (not the official agent; see custom/LINUX.md)"
+            echo "- **Commit:** $SHA"
+            echo "- **Signed by key:** \`$ID\` (\`custom/keys/$ID.pem\` at that commit)"
+            echo "- **Provenance:** \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/custom-linux-build.yml\`"
+            echo
+            echo '```'
+            cat dist/sha256sums.txt
+            echo '```'
+            echo
+            git show "$SHA:custom/notes/$TAG.md"
+          } > notes.md
+          gh release create "$TAG" dist/monitor-agent-custom-* dist/install-custom.sh dist/sha256sums.txt \
+            --target "$SHA" --title "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"

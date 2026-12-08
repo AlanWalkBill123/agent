@@ -9,6 +9,15 @@ mod collect;
 mod collect;
 #[cfg(windows)]
 mod windows;
+// Enhanced fork (Phase 11): opt-in exposure collection on Windows and in the
+// custom Linux edition; a stand-in that does nothing everywhere else.
+#[cfg(feature = "custom-linux")]
+mod custom;
+#[cfg(any(windows, feature = "custom-linux"))]
+mod exposure;
+#[cfg(not(any(windows, feature = "custom-linux")))]
+#[path = "exposure/off.rs"]
+mod exposure;
 
 use std::time::Duration;
 
@@ -36,6 +45,9 @@ struct Args {
     /// Permits plain HTTP to a hub reached at ip:port with no TLS in front.
     /// Off by default: the token would otherwise travel in the clear.
     insecure: bool,
+    /// Enhanced fork: collect listening endpoints (`src/exposure/`). Only the
+    /// node's own configuration sets it; never the hub.
+    exposure: bool,
 }
 
 fn usage() -> ! {
@@ -59,6 +71,8 @@ fn usage() -> ! {
 
 fn parse_args() -> Result<Args> {
     let (mut server, mut token, mut interval, mut iface, mut insecure) = (None, None, 1u64, None, false);
+    #[allow(unused_mut)]
+    let mut exposure = false;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = || it.next().unwrap_or_else(|| usage());
@@ -68,6 +82,8 @@ fn parse_args() -> Result<Args> {
             "--interval" => interval = value().parse().unwrap_or_else(|_| usage()),
             "--iface" => iface = Some(value()),
             "--insecure" => insecure = true,
+            #[cfg(any(windows, feature = "custom-linux"))]
+            "--exposure" => exposure = true,
             "-h" | "--help" => usage(),
             other => bail!("unknown argument: {other}"),
         }
@@ -76,7 +92,11 @@ fn parse_args() -> Result<Args> {
     let token = token.or_else(|| std::env::var("MONITOR_TOKEN").ok()).unwrap_or_else(|| usage());
     let iface = iface.or_else(|| std::env::var("MONITOR_IFACE").ok()).unwrap_or_default();
     let ifaces = collect::Ifaces::parse(&iface).map_err(anyhow::Error::msg)?;
-    Ok(Args { server, token, interval: interval.clamp(1, 3600), ifaces, insecure })
+    #[cfg(any(windows, feature = "custom-linux"))]
+    {
+        exposure |= std::env::var("MONITOR_EXPOSURE").is_ok_and(|v| v.trim() == "1");
+    }
+    Ok(Args { server, token, interval: interval.clamp(1, 3600), ifaces, insecure, exposure })
 }
 
 /// `https://host/path` -> `wss://host/path/api/agent/ws`. The token travels in
@@ -248,6 +268,11 @@ fn remaining(last_frame: Instant) -> Duration {
 #[cfg(not(windows))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    // Enhanced fork: the custom Linux edition's own commands.
+    #[cfg(feature = "custom-linux")]
+    if let Some(done) = custom::command() {
+        return done;
+    }
     run(parse_args()?).await
 }
 
@@ -280,6 +305,7 @@ async fn run(args: Args) -> Result<()> {
         eprintln!("{mount} cannot be read ({e}) and is not counted toward disk totals");
     }
     let mut collector = Collector::new(args.ifaces);
+    let mut exposure = exposure::Exposure::new(args.exposure);
     // Reported once at startup: an interface summed twice otherwise shows only
     // as a total twice the real one. One listed in --iface but absent here,
     // such as a PPPoE link not yet dialled, is counted once it appears.
@@ -296,7 +322,9 @@ async fn run(args: Args) -> Result<()> {
         // that ran. `None` means never connected, which keeps the backoff
         // doubling.
         let mut connected = None;
-        if let Err(e) = session(&url, &args.token, &mut collector, args.interval, &mut connected).await {
+        if let Err(e) =
+            session(&url, &args.token, &mut collector, &mut exposure, args.interval, &mut connected).await
+        {
             eprintln!("session ended: {}", causes(&e));
         }
         wait = reconnect_wait(wait, connected.map_or(Duration::ZERO, |t: Instant| t.elapsed()));
@@ -373,6 +401,7 @@ async fn session(
     url: &str,
     token: &str,
     collector: &mut Collector,
+    exposure: &mut exposure::Exposure,
     interval: u64,
     connected: &mut Option<Instant>,
 ) -> Result<()> {
@@ -395,12 +424,14 @@ async fn session(
     let connect = async {
         let stream = dial(&host, port, behind_nat).await?;
         let peer = stream.peer_addr()?;
+        // Enhanced fork: exposure's self-check looks for this connection.
+        let local = stream.local_addr().ok();
         let (ws, _) = tokio_tungstenite::client_async_tls_with_config(request, stream, Some(config), None)
             .await
             .context("handshake")?;
-        anyhow::Ok((ws, peer))
+        anyhow::Ok((ws, peer, local))
     };
-    let (mut ws, peer) = tokio::time::timeout(CONNECT_DEADLINE, connect)
+    let (mut ws, peer, local) = tokio::time::timeout(CONNECT_DEADLINE, connect)
         .await
         .map_err(|_| anyhow!("no connection after {}s", CONNECT_DEADLINE.as_secs()))??;
     eprintln!("connected to {peer}");
@@ -419,7 +450,9 @@ async fn session(
     if let Some(fields) = hello.as_object_mut() {
         fields.extend(collector.capacities().map(|(k, v)| (k.to_owned(), v.into())));
     }
+    exposure.extend_hello(&mut hello);
     send(&mut ws, notify("hello", hello), remaining(last_frame)).await?;
+    exposure.start_session();
 
     let (result_tx, mut result_rx) = mpsc::channel::<Message>(64);
     let mut ping_tasks: Vec<(PingTask, tokio::task::JoinHandle<()>)> = Vec::new();
@@ -450,7 +483,9 @@ async fn session(
                 if (&fresh.ipv4, &fresh.ipv6) != (&facts.ipv4, &facts.ipv6) {
                     glimpse_from(&fresh);
                 }
-                let hello = notify("hello", serde_json::to_value(&fresh)?);
+                let mut hello = serde_json::to_value(&fresh)?;
+                exposure.extend_hello(&mut hello);
+                let hello = notify("hello", hello);
                 if let Err(e) = send(&mut ws, hello, remaining(last_frame)).await { break Err(e); }
                 facts = fresh;
             }
@@ -459,6 +494,12 @@ async fn session(
             // from the report tick, which --interval can stretch to an hour.
             _ = tokio::time::sleep(remaining(last_frame)) => {
                 break Err(anyhow!("no frame from the hub in {}s", HUB_SILENCE.as_secs()));
+            }
+            // Enhanced fork: a collection is due; never while disabled.
+            _ = exposure.wait() => {
+                if let Some(m) = exposure.tick(local) {
+                    if let Err(e) = send(&mut ws, m, remaining(last_frame)).await { break Err(e); }
+                }
             }
             Some(msg) = result_rx.recv() => {
                 if let Err(e) = send(&mut ws, msg, remaining(last_frame)).await { break Err(e); }
@@ -477,6 +518,12 @@ async fn session(
                             } else if rpc.method == "capabilities" {
                                 if let Ok(caps) = serde_json::from_value::<Capabilities>(rpc.params) {
                                     sticky = Sticky::new(caps.sticky);
+                                }
+                            } else if rpc.method == "exposure.resync" {
+                                // Enhanced fork: the hub lacks the snapshot a
+                                // `fresh` referred to; rate-limited inside.
+                                if let Some(m) = exposure.resync() {
+                                    if let Err(e) = send(&mut ws, m, remaining(last_frame)).await { break Err(e); }
                                 }
                             }
                         }

@@ -92,6 +92,9 @@ pub struct Config {
     interval: u64,
     iface: String,
     insecure: bool,
+    /// Enhanced fork (Phase 11): exposure collection, set only here by an
+    /// Administrator (`install --exposure on|off`), never by the hub.
+    exposure: bool,
 }
 
 impl Config {
@@ -111,6 +114,7 @@ impl Config {
                 "MONITOR_INTERVAL" => c.interval = value.trim().parse().context("MONITOR_INTERVAL")?,
                 "MONITOR_IFACE" => c.iface = value.trim().into(),
                 "MONITOR_INSECURE" => c.insecure = value.trim() == "1",
+                "MONITOR_EXPOSURE" => c.exposure = value.trim() == "1",
                 // Unknown keys are left for a later version to read.
                 _ => {}
             }
@@ -122,12 +126,13 @@ impl Config {
         format!(
             "# Monitor Agent configuration, written by `monitor-agent.exe install`.\r\n\
              # Readable only by SYSTEM, Administrators and the monitor-agent service.\r\n\
-             MONITOR_SERVER={}\r\nMONITOR_TOKEN={}\r\nMONITOR_INTERVAL={}\r\nMONITOR_IFACE={}\r\nMONITOR_INSECURE={}\r\n",
+             MONITOR_SERVER={}\r\nMONITOR_TOKEN={}\r\nMONITOR_INTERVAL={}\r\nMONITOR_IFACE={}\r\nMONITOR_INSECURE={}\r\nMONITOR_EXPOSURE={}\r\n",
             self.server,
             self.token,
             self.interval,
             self.iface,
-            u8::from(self.insecure)
+            u8::from(self.insecure),
+            u8::from(self.exposure)
         )
     }
 
@@ -141,6 +146,7 @@ impl Config {
             interval: self.interval.clamp(1, 3600),
             ifaces: collect::Ifaces::parse(&self.iface).map_err(anyhow::Error::msg)?,
             insecure: self.insecure,
+            exposure: self.exposure,
         })
     }
 
@@ -187,6 +193,13 @@ fn merged_config(args: &[String], saved: Option<Config>) -> Result<Config> {
             "--interval" => c.interval = value()?.parse().context("--interval")?,
             "--iface" => c.iface = value()?,
             "--insecure" => c.insecure = true,
+            "--exposure" => {
+                c.exposure = match value()?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => bail!("--exposure takes on or off"),
+                }
+            }
             other => bail!("install: unknown argument {other}"),
         }
     }
@@ -400,11 +413,12 @@ pub fn status() -> Result<()> {
         Ok(c) => {
             let _ = writeln!(
                 out,
-                "hub: {}\ntoken: {}\ninterval: {} s\niface: {}",
+                "hub: {}\ntoken: {}\ninterval: {} s\niface: {}\nexposure collection: {}",
                 c.server,
                 c.masked_token(),
                 c.interval,
-                if c.iface.is_empty() { "(default rules)" } else { &c.iface }
+                if c.iface.is_empty() { "(default rules)" } else { &c.iface },
+                if c.exposure { "on" } else { "off" }
             );
         }
         Err(e) => {
@@ -777,6 +791,7 @@ mod tests {
             interval: 2,
             iface: "以太网,-vEthernet (WSL)".into(),
             insecure: false,
+            exposure: true,
         };
         assert_eq!(Config::parse(&c.render()).unwrap(), c);
         assert_eq!(Config::parse(&format!("{}FUTURE_KEY=1\n", c.render())).unwrap(), c);
@@ -803,6 +818,12 @@ mod tests {
         );
         assert!(merged_config(&["--server".into(), String::new()], Some(saved_clone(&saved))).is_err());
         assert!(merged_config(&["--bogus".into()], None).is_err());
+        // Exposure collection is switched only by name, and kept otherwise.
+        let on = merged_config(&["--exposure".into(), "on".into()], Some(saved_clone(&saved))).unwrap();
+        assert!(on.exposure);
+        assert!(merged_config(&[], Some(saved_clone(&on))).unwrap().exposure, "an upgrade keeps it");
+        assert!(!merged_config(&["--exposure".into(), "off".into()], Some(on)).unwrap().exposure);
+        assert!(merged_config(&["--exposure".into(), "yes".into()], Some(saved_clone(&saved))).is_err());
         assert!(merged_config(&["--server".into(), "https://a.example".into()], None).is_err(), "no token");
         assert!(
             merged_config(
