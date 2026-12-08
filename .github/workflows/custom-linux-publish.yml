@@ -107,9 +107,13 @@ jobs:
             [ "$(sed -n 's/^version //p' "$m")" = "$VERSION" ] || { echo "::error::$m is not version $VERSION"; exit 1; }
             ID=$(sed -n 's/^key //p' "$m")
             # The key as the build commit lists it, never as this branch does now.
-            git show "$SHA:custom/keys/release.keys" | grep -v '^#' | awk '{print $1}' | while read -r hex; do
-              [ "$(printf '%s' "$hex" | xxd -r -p | sha256sum | cut -c1-16)" = "$ID" ] && echo found
-            done | grep -q found || { echo "::error::key $ID is not in release.keys at $SHA"; exit 1; }
+            # (No `while … | grep -q` here: under the step's pipefail, a last
+            # line that is not the key failed the whole lookup.)
+            found=
+            for hex in $(git show "$SHA:custom/keys/release.keys" | grep -v '^#' | awk 'NF {print $1}'); do
+              if [ "$(printf '%s' "$hex" | xxd -r -p | sha256sum | cut -c1-16)" = "$ID" ]; then found=1; fi
+            done
+            [ -n "$found" ] || { echo "::error::key $ID is not in release.keys at $SHA"; exit 1; }
             git show "$SHA:custom/keys/$ID.pem" > "key-$ID.pem"
             scripts/custom-linux/release.sh verify dist "$arch" "key-$ID.pem"
           done
