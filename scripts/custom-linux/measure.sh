@@ -4,9 +4,9 @@
 #   measure.sh AGENT_BINARY
 # For each load: wall time and CPU of `exposure-check` under every directive
 # of the unit (64 MB memory cap included), its peak RSS, rows read, endpoints
-# kept, status and bytes on the wire. Loads: idle; 1,000 TCP + 1,000 UDP
-# listeners; + 20,000 established loopback connections; 1,500 listeners
-# (over the 1,024 cap). Test sockets are closed afterwards.
+# kept, status and bytes on the wire. Loads: idle; 500 TCP + 500 UDP
+# listeners; the same + 20,000 established loopback connections; 1,000 TCP +
+# 1,000 UDP listeners (over the 1,024 cap). Test sockets are closed afterwards.
 set -eu
 BIN=$1
 cp "$BIN" /usr/local/bin/monitor-agent-measure
@@ -49,16 +49,20 @@ time.sleep(600)
 	i=0
 	until [ -f /tmp/stress.ready ]; do i=$((i + 1)); [ $i -lt 600 ] || { echo "stress did not start" >&2; exit 1; }; sleep 0.5; done
 }
+stop() {
+	kill "$SP"
+	wait "$SP" 2>/dev/null || true
+}
 echo "| Load | Rows read | Endpoints | Status | Collection (agent's own timer) | CPU | Peak RSS | Wire |"
 echo "|---|---|---|---|---|---|---|---|"
 run "idle runner"
+stress 500 500 0
+run "+500 TCP +500 UDP listeners"
+stop
+stress 500 500 20000
+run "+500 +500 listeners, 20,000 established connections"
+stop
 stress 1000 1000 0
-run "+1,000 TCP +1,000 UDP listeners"
-kill $SP
-stress 1000 1000 20000
-run "+ 20,000 established connections"
-kill $SP
-stress 1500 0 0
-run "1,500 TCP listeners (over the cap)"
-kill $SP
+run "+1,000 TCP +1,000 UDP listeners (over the cap)"
+stop
 rm -f /usr/local/bin/monitor-agent-measure /tmp/m.json /tmp/stress.ready
