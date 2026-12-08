@@ -6,4 +6,9 @@
 # One key per line: <64 hex digits of the raw Ed25519 public key> <current|next> <date added>
 # The key id the manifests name is the first 16 hex digits of the key's SHA-256.
 #
-# No production key has been generated yet (Phase 11 stops before that step).
+# Generated offline by the owner on 2026-12-08 (custom/KEY-CEREMONY.md). Key ids
+# and full fingerprints, as `monitor-agent release-keys` prints them:
+#   c826f2eb00a37af9 current c826f2eb00a37af989a771107b9675b4680e96d3deb7b73ae778b2d3fd724eda
+#   c3c7c89d2a705685 next    c3c7c89d2a70568585d3a52cbcc72a070f30711a8a51ef4804abfd9cc4212a25
+2200265a3342ac3aed5b16007a9f4d3c101b99a3afe606c247410f62f88e249e current 2026-12-08
+28a379c45866d0fa0d27ec69a79cb2d6a6d6f307ccedf82597efa591c28c9d14 next 2026-12-08

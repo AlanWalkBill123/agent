@@ -574,5 +574,13 @@ mod tests {
             .iter()
             .all(|k| k.origin == "production" && matches!(k.role.as_str(), "current" | "next")));
         assert_eq!(EDITION, "custom-linux");
+        // Every key line parses: a malformed line is never silently dropped.
+        let text = include_str!("../../custom/keys/release.keys");
+        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+        assert_eq!(keys().len(), lines, "a line of custom/keys/release.keys does not parse");
+        // At most one key per role, and a current key whenever any key exists.
+        let role = |r: &str| keys().iter().filter(|k| k.role == r).count();
+        assert!(role("current") <= 1 && role("next") <= 1);
+        assert!(keys().is_empty() || role("current") == 1);
     }
 }

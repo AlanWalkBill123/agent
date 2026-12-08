@@ -112,6 +112,25 @@ jobs:
       - name: Throwaway keys and builds
         run: |
           scripts/custom-linux/ci-build.sh "$RUNNER_TEMP/work" hub/install.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      # The production build of this architecture trusts exactly the keys in
+      # custom/keys/release.keys, each matching its custom/keys/<id>.pem, and
+      # no test key. Printed for the owner to compare with their own record.
+      - name: Production keys as built
+        run: |
+          set -eu
+          W="$RUNNER_TEMP/work"
+          want=$(grep -v '^#' custom/keys/release.keys | awk 'NF {print $1, $2}' | while read -r hex role; do
+            fp=$(printf '%s' "$hex" | xxd -r -p | sha256sum | cut -d' ' -f1)
+            id=$(printf '%s' "$fp" | cut -c1-16)
+            [ "$(scripts/custom-linux/release.sh fingerprint "custom/keys/$id.pem")" = "$fp" ] ||
+              { echo "::error::custom/keys/$id.pem is not the $role key in release.keys" >&2; exit 1; }
+            echo "$id $role $fp production"
+          done | sort)
+          have=$("$W/prod" release-keys | sort)
+          { echo "### Production keys, $(uname -m) build"; echo '```'; echo "$have"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$have" ] && [ "$have" = "$want" ] || { echo "::error::the production build trusts other keys than release.keys"; exit 1; }
+          if grep -aq 'TEST KEYS, NOT FOR PRODUCTION' "$W/prod"; then echo "::error::the production build carries test keys"; exit 1; fi
+          "$W/prod" version | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install, upgrade, rollback and refusals (systemd)
         run: sudo scripts/custom-linux/test-edition.sh "$RUNNER_TEMP/work"
       - name: Cost of one collection under the unit's restrictions

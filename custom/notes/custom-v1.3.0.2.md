@@ -1,4 +1,4 @@
-Windows agent **1.3.0.2**, built on the official agent **monitor-probe/agent v1.3.0**. Draft for review; not released.
+Windows agent **1.3.0.2**, built on the official agent **monitor-probe/agent v1.3.0**.
 
 ## What changed
 
