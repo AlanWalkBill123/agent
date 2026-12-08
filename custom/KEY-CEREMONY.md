@@ -199,11 +199,19 @@ publishes exactly those files. Approve only after reading the summary.
 ### 6.4 Rules
 
 - Sign **one** build per version, and only the build you verified.
-- If anything fails after you signed (artifact expired, publish refused,
-  wrong file noticed): **discard the signatures**, bump the version
-  (`LINUX_REVISION` + 1), and start a new build. Never sign a second build
-  under a version you already signed. Never rebuild, edit or re-upload an
-  artifact after signing.
+- **Retrying publication is allowed** when the files are identical: the same
+  build run id, its unchanged artifact (the publish workflow re-checks every
+  hash and the provenance), and the same two signatures. A publish run that
+  failed for a reason outside the signed files (a workflow bug, a GitHub
+  outage, an approval left to expire) can be run again this way, after the
+  workflow is fixed if it was at fault. The signatures stay valid because
+  they cover the manifests, and the manifests cover the exact bytes.
+- **Rebuilding or signing different artifacts under the same version is
+  forbidden.** If the signed files themselves are lost or wrong (artifact
+  expired, a wrong file noticed, a build you did not verify): **discard the
+  signatures**, bump the version (`LINUX_REVISION` + 1), and start a new
+  build. Never sign a second build under a version you already signed. Never
+  rebuild, edit or re-upload an artifact after signing.
 - The signature covers the manifest. The manifest covers the exact binary
   and installer bytes. A different byte anywhere fails every check.
 

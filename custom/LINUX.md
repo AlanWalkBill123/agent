@@ -217,6 +217,26 @@ either way the signature and every file are verified.
 5. **Relay (optional):** pin it in the hub's `custom-linux-agent.pin`
    (version, tag, and the two manifests' SHA-256) and release the hub.
 
+**Retries.** A publish may be rerun with the same build run id, the same
+unchanged artifact and the same signatures; nothing is rebuilt or re-signed.
+A different build, or different signed files, under a version already signed
+is never allowed: bump `LINUX_REVISION` instead (`custom/KEY-CEREMONY.md` §6.4).
+
+**Fixes made during the first release (custom-linux-v1.3.0.1, 2026-12-08).**
+Neither changed the signed files or weakened a check:
+- `custom-linux-build` (`7b634b6`): both architectures are built in one job,
+  and the aarch64 `cross` container ran build scripts the x86_64 container had
+  left in the shared `target/` (they needed a newer glibc). The target
+  directory is now cleaned before each architecture, the fresh state upstream
+  gets from one job per target. The failed run (48088623849) produced nothing;
+  the release was built by run 48091861750.
+- `custom-linux-publish` (`2856933`): GitHub runs `bash` steps with
+  `-eo pipefail`, under which the key lookup (`while … | grep -q found`)
+  failed unless the signing key was the last line of `release.keys`, so run
+  48099981814 refused valid signatures. The lookup is now a plain loop with a
+  flag. Run 48101689859 then published the same build with the same
+  signatures, as the retry rule above allows.
+
 ## Setting up the production keys (owner, once)
 
 The full procedure, with tool requirements, backups, the public files to
