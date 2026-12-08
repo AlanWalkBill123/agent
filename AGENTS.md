@@ -1,8 +1,9 @@
 # Monitor Agent — enhanced fork: rules for AI agents and contributors
 
 This repository is a **lightweight fork** of the upstream Monitor Agent
-(`monitor-probe/agent`). Its only purpose is to add **native Windows support**
-while tracking upstream closely.
+(`monitor-probe/agent`). It adds **native Windows support** and, since
+Phase 11, an optional **custom Linux edition** with opt-in exposure
+collection (`custom/LINUX.md`), while tracking upstream closely.
 
 ## Branches
 
@@ -26,9 +27,21 @@ while tracking upstream closely.
 
 ## Hard rules
 
-- **The Linux build must stay byte-for-byte equivalent in behaviour.** Do not
-  change Linux collection, the protocol, or the Linux release and signing
-  process.
+- **The default Linux build must stay equivalent in behaviour to upstream.**
+  Without features it compiles `src/exposure/off.rs` and nothing of the
+  custom edition. Do not change Linux collection, the protocol, or the
+  official Linux release and signing process.
+- The custom Linux edition (`--features custom-linux`) is separate in name
+  (`monitor-agent-custom-*`), tags (`custom-linux-v*`), version
+  (`LINUX_REVISION`), keys (`custom/keys/`) and route. It adds no privilege,
+  capability, group, sudo rule or helper, never updates itself, and never
+  collects unless root enabled it on the node (`MONITOR_EXPOSURE=1`).
+- Exposure collection reports endpoints and collection metadata only: never
+  process names, PIDs, users, command lines, remote addresses, environment or
+  files. Missing or failed collection is reported as such, never as no ports.
+- Never commit a private key, generate production keys, or accept a test key
+  in a production build (`test-keys` is its own edition). The owner signs
+  releases offline; see `custom/LINUX.md`.
 - Put Windows code in **new files** behind `#[cfg(windows)]`, under
   `src/windows/`. Keep edits to upstream files minimal.
 - Windows-only dependencies go under
@@ -72,6 +85,18 @@ while tracking upstream closely.
   `AGENT_SIGNING_KEY` secret this fork does not have. Disable the workflow
   once GitHub registers it.
 
+## Custom Linux edition code map (Phase 11)
+
+- `src/exposure/mod.rs`: the protocol side (snapshot, fresh, resync, limits,
+  digest); `linux.rs` the `/proc/net` collector; `off.rs` the default build's
+  stand-in; `src/windows/exposure.rs` the Windows collector.
+- `src/custom/mod.rs`: edition, `LINUX_REVISION`, commands;
+  `src/custom/release.rs`: manifests, keys, node-side verification.
+- `scripts/custom-linux/`: `install-custom.sh` (shipped, signed), `release.sh`,
+  `ci-build.sh`, `test-edition.sh` (CI only, as root on disposable runners).
+- Workflows: `custom-linux-build.yml` (stage 1, attests, no publishing),
+  `custom-linux-publish.yml` (stage 3, protected `release` environment).
+
 ## Versioning
 
 | Thing | Format | Example |
@@ -79,6 +104,8 @@ while tracking upstream closely.
 | `Cargo.toml` version | Valid SemVer, unchanged upstream | `1.3.0` |
 | Reported `agent_version` (Windows) | Digits and dots only, so the hub's `behind()` comparison works | `1.3.0.1` |
 | Git tag (Windows release) | `custom-v<upstream>.<n>` | `custom-v1.3.0.1` |
+| Reported `agent_version` (custom Linux) | upstream + `LINUX_REVISION` | `1.3.0.1` |
+| Git tag (custom Linux release) | `custom-linux-v<upstream>.<n>` | `custom-linux-v1.3.0.1` |
 
 Never push upstream-style `v*` tags. The inherited `release.yml` is disabled in
 this fork and must stay disabled.
@@ -96,5 +123,6 @@ this fork and must stay disabled.
 
 ```sh
 cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo clippy --all-targets --features custom-linux -- -D warnings && cargo test --features custom-linux
 cargo check --target x86_64-pc-windows-msvc   # once Windows support exists
 ```

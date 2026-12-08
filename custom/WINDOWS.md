@@ -115,6 +115,29 @@ Counters are cumulative since boot, and the hub accumulates them exactly as
 for Linux. A change in the set of counted adapters changes `boot_id`, so the
 hub re-baselines instead of booking an adapter's lifetime bytes.
 
+## Exposure collection (Phase 11, from 1.3.0.2)
+
+Off by default. An Administrator on the machine switches it on and off; the
+hub cannot:
+
+```powershell
+& "$env:ProgramFiles\Monitor Agent\monitor-agent.exe" install --exposure on    # or off
+& "$env:ProgramFiles\Monitor Agent\monitor-agent.exe" status                   # shows "exposure collection: on"
+& "$env:ProgramFiles\Monitor Agent\monitor-agent.exe" exposure-check           # one collection, printed, not sent
+```
+
+The setting is `MONITOR_EXPOSURE=1` in the protected `agent.env`; upgrades
+keep it. Every 15 minutes the service reads `GetExtendedTcpTable` (listeners)
+and `GetExtendedUdpTable` for both families. The table class Windows offers
+carries owning PIDs; they are read past and never kept, and no process is
+opened. Reported: protocol, local address, port, socket count, whether a UDP
+port is in Windows' dynamic range (49152–65535). The scope is the machine
+(`host`): Windows has no network namespaces to confine a service. Nothing
+needs a privilege the service lacks; CI checks the real service
+(LocalService, `SeChangeNotifyPrivilege` only) end to end against a hub
+(hub repository, `scripts/custom-windows-e2e.ps1`). Semantics on the hub:
+`custom/EXPOSURE.md` there; the Linux edition: `custom/LINUX.md` here.
+
 ## Tested, and what still needs a real machine
 
 CI runs on `windows-latest`, a Windows Server 2025 Hyper-V guest:
