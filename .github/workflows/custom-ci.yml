@@ -92,12 +92,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
         with:
           targets: ${{ steps.arch.outputs.target }}
-      - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+      - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools time
       - name: Throwaway keys and builds
         run: |
           scripts/custom-linux/ci-build.sh "$RUNNER_TEMP/work" hub/install.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install, upgrade, rollback and refusals (systemd)
         run: sudo scripts/custom-linux/test-edition.sh "$RUNNER_TEMP/work"
+      - name: Cost of one collection under the unit's restrictions
+        run: sudo scripts/custom-linux/measure.sh "$RUNNER_TEMP/work/prod" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The same under OpenRC (Alpine container)
         run: |
           sudo systemctl stop monitor-agent || true
