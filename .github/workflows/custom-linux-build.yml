@@ -119,6 +119,11 @@ jobs:
           set -eu
           mkdir dist
           for arch in x86_64 aarch64; do
+            # A fresh target directory per architecture, as upstream's matrix
+            # gives each target its own job: otherwise the second cross
+            # container runs build scripts the first one compiled against a
+            # newer glibc, and fails.
+            cargo clean
             cross build --release --locked --target "$arch-unknown-linux-musl" --features custom-linux
             cp "target/$arch-unknown-linux-musl/release/monitor-agent" "dist/monitor-agent-custom-$arch-unknown-linux-musl"
           done
