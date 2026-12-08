@@ -124,6 +124,21 @@ jobs:
           done
           cp scripts/custom-linux/install-custom.sh dist/
           grep -qx 'EDITION_EXPECTED="custom-linux"' dist/install-custom.sh || { echo "::error::the installer is not the production edition's"; exit 1; }
+          # Production keys only: no test-key build, and exactly the keys
+          # custom/keys/release.keys lists, in both binaries.
+          [ -z "${MONITOR_TEST_RELEASE_KEYS:-}" ] || { echo "::error::test keys are set in the environment"; exit 1; }
+          for arch in x86_64 aarch64; do
+            b="dist/monitor-agent-custom-$arch-unknown-linux-musl"
+            if grep -aq 'TEST KEYS, NOT FOR PRODUCTION' "$b" || grep -aq 'custom-linux-test' "$b"; then
+              echo "::error::$b is a test-key build"; exit 1
+            fi
+            grep -v '^#' custom/keys/release.keys | awk 'NF {print $1}' | while read -r hex; do
+              grep -aq "$hex" "$b" || { echo "::error::$b does not carry key $hex"; exit 1; }
+            done
+          done
+          want=$(grep -v '^#' custom/keys/release.keys | awk 'NF {print $1}' | while read -r h; do printf '%s' "$h" | xxd -r -p | sha256sum | cut -c1-16; done | sort | tr '\n' ' ')
+          have=$(dist/monitor-agent-custom-x86_64-unknown-linux-musl release-keys | awk '{print $1}' | sort | tr '\n' ' ')
+          [ "$want" = "$have" ] || { echo "::error::the binary trusts '$have', release.keys lists '$want'"; exit 1; }
           out=$(dist/monitor-agent-custom-x86_64-unknown-linux-musl version)
           echo "$out"
           [[ "$out" == "monitor-agent $VERSION (custom-linux build "* ]] || { echo "::error::the binary reports: $out"; exit 1; }

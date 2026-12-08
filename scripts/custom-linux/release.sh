@@ -9,6 +9,11 @@
 #       manifest, as the publish workflow and a first install do.
 #   release.sh key-id PUBLIC_KEY.pem
 #       The id manifests name: the first 16 hex digits of SHA-256(raw key).
+#   release.sh fingerprint PUBLIC_KEY.pem
+#       The full SHA-256 of the raw key, which the owner records independently.
+#   release.sh check DIR ARCH [EDITION]
+#       Before signing: the manifest's name, edition and architecture, and
+#       every file it names against its size and hash. No signature needed.
 #
 # The manifest layout is fixed by src/custom/release.rs (`Manifest::render`);
 # the agent refuses anything else, so a mistake here fails verification.
@@ -25,8 +30,25 @@ entry() {
 	printf 'file %s %s %s\n' "$1" "$(wc -c <"$2/$1" | tr -d ' ')" "$(sha256sum "$2/$1" | cut -d' ' -f1)"
 }
 
+fingerprint() {
+	openssl pkey -pubin -in "$1" -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1
+}
+
 key_id() {
-	openssl pkey -pubin -in "$1" -outform DER | tail -c 32 | sha256sum | cut -c1-16
+	fingerprint "$1" | cut -c1-16
+}
+
+# The manifest's fields and files, without its signature.
+check_files() {
+	m="$1/$NAME-$2.manifest"
+	[ "$(sed -n 's/^name //p' "$m")" = "$NAME" ] || die "$m: wrong name"
+	[ "$(sed -n 's/^edition //p' "$m")" = "$3" ] || die "$m: wrong edition"
+	[ "$(sed -n 's/^arch //p' "$m")" = "$2" ] || die "$m: wrong architecture"
+	[ "$(sed -n 's/^file //p' "$m" | wc -l | tr -d ' ')" = 2 ] || die "$m: not two files"
+	sed -n 's/^file //p' "$m" | while read -r f size sha; do
+		[ "$(wc -c <"$1/$f" | tr -d ' ')" = "$size" ] || die "$f: wrong size"
+		[ "$(sha256sum "$1/$f" | cut -d' ' -f1)" = "$sha" ] || die "$f: wrong SHA-256"
+	done
 }
 
 case "${1:-}" in
@@ -60,17 +82,19 @@ verify)
 	openssl pkeyutl -verify -pubin -inkey "$pem" -rawin -in "$m" -sigfile "$m.sig" >/dev/null ||
 		die "$m: the signature does not verify with $pem"
 	[ "$(sed -n 's/^key //p' "$m")" = "$(key_id "$pem")" ] || die "$m names another key"
-	[ "$(sed -n 's/^name //p' "$m")" = "$NAME" ] || die "$m: wrong name"
-	[ "$(sed -n 's/^edition //p' "$m")" = "$edition" ] || die "$m: wrong edition"
-	[ "$(sed -n 's/^arch //p' "$m")" = "$arch" ] || die "$m: wrong architecture"
-	sed -n 's/^file //p' "$m" | while read -r f size sha; do
-		[ "$(wc -c <"$dir/$f" | tr -d ' ')" = "$size" ] || die "$f: wrong size"
-		[ "$(sha256sum "$dir/$f" | cut -d' ' -f1)" = "$sha" ] || die "$f: wrong SHA-256"
-	done
+	check_files "$dir" "$arch" "$edition"
 	echo "verified $m with key $(key_id "$pem")"
+	;;
+check)
+	[ $# -ge 3 ] || die "check DIR ARCH [EDITION]"
+	check_files "$2" "$3" "${4:-custom-linux}"
+	echo "$2/$NAME-$3.manifest: name, edition, architecture and both files match"
 	;;
 key-id)
 	key_id "$2"
+	;;
+fingerprint)
+	fingerprint "$2"
 	;;
 *)
 	die "usage: release.sh manifest|verify|key-id …"

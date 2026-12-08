@@ -58,8 +58,9 @@ pub fn command() -> Option<Result<()>> {
             Ok(())
         }
         "release-keys" => {
+            // The full fingerprint, to compare with the owner's own record.
             for k in release::keys() {
-                println!("{} {} {}", k.id, k.role, k.origin);
+                println!("{} {} {} {}", k.id, k.role, release::fingerprint(&k.raw), k.origin);
             }
             Ok(())
         }

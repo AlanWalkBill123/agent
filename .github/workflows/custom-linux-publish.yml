@@ -113,6 +113,11 @@ jobs:
             git show "$SHA:custom/keys/$ID.pem" > "key-$ID.pem"
             scripts/custom-linux/release.sh verify dist "$arch" "key-$ID.pem"
           done
+          for arch in x86_64 aarch64; do
+            if grep -aq 'TEST KEYS, NOT FOR PRODUCTION' "dist/monitor-agent-custom-$arch-unknown-linux-musl"; then
+              echo "::error::the $arch binary is a test-key build"; exit 1
+            fi
+          done
           # The release's own binary, with the keys compiled into it, as a node does.
           chmod +x dist/monitor-agent-custom-x86_64-unknown-linux-musl
           dist/monitor-agent-custom-x86_64-unknown-linux-musl verify-release dist/monitor-agent-custom-x86_64.manifest

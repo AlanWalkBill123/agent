@@ -105,41 +105,46 @@ node ──verifies──► signature with a key it already has, then every fil
 
 ### First switch from the official agent (independent bootstrap)
 
-Nothing on the node can verify yet, so the key comes from somewhere the hub
-cannot touch: this repository, at the release's commit, compared with the
-fingerprint in the release notes.
+Nothing on the node can verify yet, so trust comes from **your own record of
+the key**, made at the key ceremony (`custom/KEY-CEREMONY.md`): the public key
+file you kept and its full fingerprint. A key file downloaded next to the
+artifacts, or from this repository, is never trusted by itself: whoever could
+replace the artifacts could replace it too. Nothing downloaded is executed
+until the key matches your record and both files match the signed manifest.
 
 ```sh
 # as root, in an empty root-owned directory
 umask 077; cd "$(mktemp -d)"
 V=1.3.0.1; ARCH=$(uname -m)   # x86_64 or aarch64
 B=https://github.com/AlanWalkBill123/agent/releases/download/custom-linux-v$V
-for f in monitor-agent-custom-$ARCH-unknown-linux-musl monitor-agent-custom-$ARCH.manifest \
-         monitor-agent-custom-$ARCH.manifest.sig install-custom.sh; do curl -fsSLO "$B/$f"; done
-KEY=$(sed -n 's/^key //p' monitor-agent-custom-$ARCH.manifest)
-curl -fsSL -o release.pem "https://raw.githubusercontent.com/AlanWalkBill123/agent/custom-linux-v$V/custom/keys/$KEY.pem"
-# compare with the fingerprint published in the release notes and custom/keys/:
-openssl pkey -pubin -in release.pem -outform DER | tail -c 32 | sha256sum | cut -c1-16
-# the installer is trusted only once the signed manifest vouches for it:
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in monitor-agent-custom-$ARCH.manifest \
-  -sigfile monitor-agent-custom-$ARCH.manifest.sig
-grep -q " $(sha256sum install-custom.sh | cut -d' ' -f1)$" monitor-agent-custom-$ARCH.manifest && echo installer ok
-sh ./install-custom.sh --first-install --trust-key release.pem [--exposure on]
+M=monitor-agent-custom-$ARCH.manifest
+for f in monitor-agent-custom-$ARCH-unknown-linux-musl $M $M.sig install-custom.sh; do curl -fsSLO "$B/$f"; done
+# release.pem: the public key file from YOUR ceremony record (copy it over);
+# FP: its fingerprint as YOU wrote it down. Not from the download.
+FP=<64 hex digits from your record>
+[ "$(openssl pkey -pubin -in release.pem -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)" = "$FP" ] && echo "key matches the record"
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in $M -sigfile $M.sig     # "Signature Verified Successfully"
+sed -n 's/^file //p' $M | while read -r f size sha; do echo "$sha  $f"; done | sha256sum -c -   # both files OK
+sed -n 's/^\(name\|edition\|version\|arch\) //p' $M                                  # monitor-agent-custom, custom-linux, $V, $ARCH
+# only now is the installer trusted; it checks all of this again itself:
+sh ./install-custom.sh --first-install --trust-key release.pem --fingerprint "$FP" [--exposure on]
 ```
 
-The installer copies the four files into a private directory, verifies the
-signature with `openssl pkeyutl -verify -rawin` (OpenSSL 3), checks the key
-id, name, edition, architecture and both files' sizes and hashes, has the new
-binary verify its own release, and only then stops the service and swaps the
-binary. The unit, the env file and the user are left as they are; the unit
-must still carry `User=monitor-agent`, `NoNewPrivileges=yes`,
-`ProtectSystem=strict`, `ProtectHome=yes` and `PrivateDevices=yes`, or the
-installer refuses. A binary that does not start is replaced by the previous
-one and the service restarted.
+The installer copies the four files into a private directory, refuses a key
+whose fingerprint is not the one given, verifies the signature with
+`openssl pkeyutl -verify -rawin` (OpenSSL 3), checks the key id, name,
+edition, architecture and both files' sizes and hashes, has the new binary
+verify its own release, and only then stops the service and swaps the binary.
+The unit, the env file and the user are left as they are; the unit must still
+carry `User=monitor-agent`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
+`ProtectHome=yes` and `PrivateDevices=yes`, or the installer refuses. A binary
+that does not start is replaced by the previous one and the service restarted.
+After the switch, `monitor-agent release-keys` prints the fingerprints the
+installed edition trusts: compare them with your record once.
 
-Without OpenSSL 3 on the node: verify on a trusted machine with
-`scripts/custom-linux/release.sh verify <dir> <arch> release.pem`, note the
-manifest's `sha256sum`, copy the four files over, and run
+Without OpenSSL 3 on the node: run the same checks on your own computer
+(the block above up to the installer, with `shasum -a 256` on macOS), note
+`sha256sum $M`, copy the four files over, and run
 `install-custom.sh --first-install --manifest-sha256 <hex>`; the node then
 checks that it holds exactly that manifest and every file against it.
 
@@ -183,7 +188,8 @@ either way the signature and every file are verified.
    the version and carries the production key, writes the two unsigned
    manifests and `sha256sums.txt`, attests every file, and keeps them as the
    artifact `custom-linux-release` (30 days). Nothing is published.
-3. **Review and sign, offline** (the owner):
+3. **Review and sign, offline** (the owner; the full, checked procedure is
+   `custom/KEY-CEREMONY.md` §6, which also checks the source commit):
    ```sh
    gh run download <run id> -R AlanWalkBill123/agent -n custom-linux-release -D rel
    cd rel && sha256sum -c sha256sums.txt
@@ -211,7 +217,11 @@ either way the signature and every file are verified.
 5. **Relay (optional):** pin it in the hub's `custom-linux-agent.pin`
    (version, tag, and the two manifests' SHA-256) and release the hub.
 
-## Setting up the production keys (owner, once; not done in Phase 11)
+## Setting up the production keys (owner, once)
+
+The full procedure, with tool requirements, backups, the public files to
+hand over, signing, rotation, release order and acceptance tests, is
+`custom/KEY-CEREMONY.md`. In short:
 
 On an offline machine (or one you trust and then disconnect), with OpenSSL 3:
 

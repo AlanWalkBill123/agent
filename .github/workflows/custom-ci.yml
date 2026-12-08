@@ -48,6 +48,22 @@ jobs:
           cargo test --locked --features test-keys
       # The upstream sync logic, against throwaway local repositories.
       - run: scripts/custom-upstream-sync.test.sh
+      # Enhanced fork (Phase 11): the provenance check custom-linux-publish and
+      # the owner's signing steps rely on (signer workflow, source ref and
+      # commit), against a real attestation: the published Windows 1.3.0.1.
+      - name: Provenance check as the release steps use it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download custom-v1.3.0.1 -R "$GITHUB_REPOSITORY" -p 'monitor-agent-x86_64-pc-windows-msvc.exe' -D prov
+          check() {
+            gh attestation verify prov/monitor-agent-x86_64-pc-windows-msvc.exe -R "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/custom-release.yml" \
+              --source-ref refs/heads/custom --source-digest "$1" >/dev/null 2>&1
+          }
+          check e74f3c80429f4ac962fda0650afac72f13ca92fd || { echo "::error::the attestation of the right commit did not verify"; exit 1; }
+          if check 0000000000000000000000000000000000000000; then echo "::error::another commit's digest verified"; exit 1; fi
+          echo "provenance check: right commit accepted, wrong commit refused"
 
       # This agent against the latest official hub, through the hub's own
       # end-to-end script, as upstream's CI runs it.

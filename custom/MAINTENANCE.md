@@ -47,6 +47,7 @@ After an integration reports ready:
 
 ## A custom Linux edition release
 
+Keys, signing, rotation and the release order: `custom/KEY-CEREMONY.md`.
 See `custom/LINUX.md`, "Releasing": bump `LINUX_REVISION`, write
 `custom/notes/custom-linux-vX.Y.Z.N.md`, merge, run `custom-linux-build`,
 sign the two manifests offline, run `custom-linux-publish` and approve. To let

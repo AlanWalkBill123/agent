@@ -14,8 +14,10 @@
 # Upgrade (the custom edition is installed; it verifies its successor, and
 # should be asked to before this script runs, as the documented command does):
 #   /opt/monitor/monitor-agent verify-release ./monitor-agent-custom-<arch>.manifest && sh ./install-custom.sh
-# First switch from the official agent (nothing installed can verify yet):
-#   sh ./install-custom.sh --first-install --trust-key release-<key id>.pem
+# First switch from the official agent (nothing installed can verify yet),
+# with the key's full fingerprint as you recorded it yourself at the key
+# ceremony (custom/KEY-CEREMONY.md), never as a download shows it:
+#   sh ./install-custom.sh --first-install --trust-key release.pem --fingerprint <64 hex>
 #   sh ./install-custom.sh --first-install --manifest-sha256 <hex>   # verified on another machine
 # Rollback to the previous custom release kept on this machine:
 #   sh /opt/monitor/custom/current/install-custom.sh --rollback
@@ -42,6 +44,7 @@ EDITION_EXPECTED="custom-linux"
 
 FIRST=""
 TRUST_KEY=""
+FINGERPRINT=""
 MANIFEST_SHA=""
 DOWNGRADE=""
 EXPOSURE=""
@@ -58,6 +61,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--first-install) FIRST=1; shift ;;
 	--trust-key) TRUST_KEY="${2:-}"; shift 2 ;;
+	--fingerprint) FINGERPRINT=$(printf '%s' "${2:-}" | tr 'A-F' 'a-f' | tr -d ' :'); shift 2 ;;
 	--manifest-sha256) MANIFEST_SHA="${2:-}"; shift 2 ;;
 	--allow-downgrade) DOWNGRADE=1; shift ;;
 	--exposure) EXPOSURE="${2:-}"; shift 2 ;;
@@ -185,7 +189,13 @@ else
 	[ -n "$FIRST" ] || die "no custom edition is installed; a first switch needs --first-install (see custom/LINUX.md)"
 	if [ -n "$TRUST_KEY" ]; then
 		command -v openssl >/dev/null || die "openssl is not installed; verify on another machine and pass --manifest-sha256"
-		ID=$(openssl pkey -pubin -in "$TRUST_KEY" -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-16)
+		# The key file may have come from anywhere; only the fingerprint
+		# recorded independently by the owner makes it trusted.
+		echo "$FINGERPRINT" | grep -Eqx '[0-9a-f]{64}' ||
+			die "--trust-key needs --fingerprint: the key's full SHA-256 as you recorded it at the key ceremony"
+		FP=$(openssl pkey -pubin -in "$TRUST_KEY" -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -d' ' -f1)
+		[ "$FP" = "$FINGERPRINT" ] || die "$TRUST_KEY is not the key you recorded (its fingerprint is $FP)"
+		ID=$(echo "$FP" | cut -c1-16)
 		{ [ -n "$ID" ] && [ "$ID" = "$(field key)" ]; } || die "the manifest names key $(field key), not $TRUST_KEY ($ID)"
 		openssl pkeyutl -verify -pubin -inkey "$TRUST_KEY" -rawin -in "$STAGE/$MANIFEST" \
 			-sigfile "$STAGE/$MANIFEST.sig" >/dev/null 2>&1 || die "the manifest's signature does not verify with $TRUST_KEY"
@@ -195,7 +205,7 @@ else
 			die "the manifest is not the one verified elsewhere (SHA-256 differs)"
 		echo "manifest matches the SHA-256 verified on another machine"
 	else
-		die "--first-install needs --trust-key FILE or --manifest-sha256 HEX"
+		die "--first-install needs --trust-key FILE --fingerprint HEX, or --manifest-sha256 HEX"
 	fi
 	[ "$(field name)" = "$NAME" ] || die "the manifest is not for $NAME"
 	[ "$(field edition)" = "$EDITION_EXPECTED" ] || die "the manifest is for edition $(field edition)"

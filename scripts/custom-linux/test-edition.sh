@@ -101,17 +101,23 @@ echo 'echo pwned' >>"$W/badinstaller/install-custom.sh"
 # ---- first switch: verified with a key obtained independently ----
 refused "first switch without --first-install" sh "$W/good1/install-custom.sh"
 refused "first switch without a key or hash" sh "$W/good1/install-custom.sh" --first-install
-refused "first switch, signed by an untrusted key" sh "$W/wrongkey/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, the untrusted key offered as trusted (manifest names another key)" sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/otherpub.pem"
-refused "first switch, binary altered after signing" sh "$W/tampered/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, installer altered after signing" sh "$W/badinstaller/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, manifest for another architecture" sh "$W/wrongarch/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, manifest naming the trusted key but signed by another" sh "$W/forged/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, this machine's file names around another architecture's manifest" sh "$W/otherarch/install-custom.sh" --first-install --trust-key "$W/pub.pem"
-refused "first switch, production edition named by a test release" sh "$W/prodedition/install-custom.sh" --first-install --trust-key "$W/pub.pem"
+FP=$("$HERE/release.sh" fingerprint "$W/pub.pem")
+OFP=$("$HERE/release.sh" fingerprint "$W/otherpub.pem")
+refused "first switch with a key but no independently recorded fingerprint" sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/pub.pem"
+# The attack a downloaded key allows: a release signed by another key, shipped
+# with that key's file. Only the recorded fingerprint stops it.
+refused "first switch, release and key file both substituted (recorded fingerprint differs)" sh "$W/wrongkey/install-custom.sh" --first-install --trust-key "$W/otherpub.pem" --fingerprint "$FP"
+refused "first switch, signed by an untrusted key" sh "$W/wrongkey/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, the untrusted key offered with its own fingerprint (manifest names another key)" sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/otherpub.pem" --fingerprint "$OFP"
+refused "first switch, binary altered after signing" sh "$W/tampered/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, installer altered after signing" sh "$W/badinstaller/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, manifest for another architecture" sh "$W/wrongarch/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, manifest naming the trusted key but signed by another" sh "$W/forged/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, this machine's file names around another architecture's manifest" sh "$W/otherarch/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
+refused "first switch, production edition named by a test release" sh "$W/prodedition/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
 refused "first switch, wrong manifest hash" sh "$W/good1/install-custom.sh" --first-install --manifest-sha256 "$(printf '0%.0s' $(seq 64))"
 
-sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/pub.pem"
+sh "$W/good1/install-custom.sh" --first-install --trust-key "$W/pub.pem" --fingerprint "$FP"
 version_is "1.3.0.1 $EDITION"
 [ "$(sha256sum "$SVC" | cut -d' ' -f1)" = "$UNIT_BEFORE" ] || fail "the service definition changed"
 running || fail "custom agent not running"

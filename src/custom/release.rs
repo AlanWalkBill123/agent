@@ -48,8 +48,15 @@ pub struct Key {
     pub origin: &'static str,
 }
 
+/// The full SHA-256 of the raw public key: what the owner records
+/// independently at the key ceremony and compares before trusting a key.
+pub fn fingerprint(raw: &[u8; 32]) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, raw).as_ref())
+}
+
+/// The first 16 hex digits of the fingerprint, as manifests name the key.
 pub fn key_id(raw: &[u8; 32]) -> String {
-    hex(&ring::digest::digest(&ring::digest::SHA256, raw).as_ref()[..8])
+    fingerprint(raw)[..16].to_owned()
 }
 
 fn hex(b: &[u8]) -> String {
@@ -556,6 +563,8 @@ mod tests {
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0].id, key_id(&raw));
         assert_eq!(keys[0].id.len(), 16);
+        assert!(fingerprint(&raw).starts_with(&keys[0].id));
+        assert_eq!(fingerprint(&raw).len(), 64);
     }
 
     #[cfg(not(feature = "test-keys"))]
