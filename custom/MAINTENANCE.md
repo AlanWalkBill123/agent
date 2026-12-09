@@ -45,6 +45,56 @@ After an integration reports ready:
 3. Push. custom-ci runs, including the service test.
 4. Merge, release the agent, then pin it in the hub.
 
+## After an upstream agent release (custom Linux edition)
+
+Nothing here is automatic past step 4: no merge, no signature and no
+publication happens without you.
+
+1. **Detect.** `custom-upstream-sync` (daily, 04:23 UTC) finds the new stable
+   upstream tag. If no `schedule` run shows in the Actions history for a
+   day, GitHub has switched the repository's workflows off: re-enable them on
+   the Actions page (the settings API keeps saying "enabled").
+2. **Candidate.** It merges the tag into `sync/<tag>-<sha>` and resets
+   `LINUX_REVISION`, `WINDOWS_REVISION` and both `AGENT_VERSION` concats to 1,
+   so 1.3.0.N becomes 1.4.0.1 (ordered after every 1.3.0.N; unit-tested,
+   major, minor and patch alike). An upstream pre-release version is not four
+   numbers and fails the build rather than being ordered somewhere.
+3. **Preserved by construction.** `custom/` (keys, notes, docs) does not exist
+   upstream; `src/exposure/`, `src/custom/` and `src/windows/` are fork files;
+   the hooks in `src/main.rs` are listed below. Production keys stay in
+   `custom/keys/`; "Production keys as built" checks every build.
+4. **Tests.** The sync dispatches `custom-ci`: unit tests of all three builds,
+   the official-equivalent default build, the custom Linux lifecycle
+   (`test-edition.sh`, Ubuntu amd64 and arm64, Debian 13 in 96 MB, Alpine
+   OpenRC, LXC time-boxed), the bootstrap's keys, Windows. In the hub, run
+   custom-ci on a branch of the same name for the lifecycle against a real
+   hub (`custom-lifecycle-e2e.sh`) and the exposure e2e.
+5. **Prepare the custom version** on the sync branch or right after it: if
+   custom-ci warned that the embedded official installer differs from the
+   hub's `install.sh`, re-embed it --
+   `scripts/custom-linux/embed-official.sh <hub>/install.sh` -- once the hub
+   has integrated that upstream `install.sh` (the embedded copy must be what
+   the hub ships). Write `custom/notes/custom-linux-vX.Y.Z.1.md`, review, and
+   merge (`--ff-only`).
+6. **Build both architectures:** Actions → `custom-linux-build` (current key).
+7. **Sign offline** with your own signing script (KEY-CEREMONY §6.2):
+   only the two manifests go to the signing machine, only the two signatures
+   come back.
+8. **Publish:** Actions → `custom-linux-publish` with the run id and the two
+   signatures; it re-verifies everything and waits for your approval in the
+   protected `release` environment.
+
+Then:
+- **Nodes that reach GitHub** can update at once, without a hub release:
+  the update page's 「Linux 增强版」 tab, source GitHub, shows the new version
+  as soon as it is published (`custom-linux-v*`, stable releases only).
+- **The hub's relay** serves only the release in `custom-linux-agent.pin`,
+  compiled into the hub: nodes that use it (no GitHub access, IPv6-only)
+  get the new version with the next hub release that pins it -- custom-build
+  re-verifies the pinned files, signatures and provenance.
+- **The bootstrap** changes only with the keys or its own revision; a
+  release with the same keys needs no new bootstrap.
+
 ## A custom Linux edition release
 
 Keys, signing, rotation and the release order: `custom/KEY-CEREMONY.md`.

@@ -1124,7 +1124,7 @@ else
 	fi
 fi
 TOKEN_CHANGE=""
-[ -z "$TOKEN" ] || [ "$TOKEN" = "$CUR_TOKEN" ] || TOKEN_CHANGE=1
+[ -z "$TOKEN" ] || [ "$STATE" = none ] || [ "$TOKEN" = "$CUR_TOKEN" ] || TOKEN_CHANGE=1
 INTERVAL_CHANGE=""
 [ -z "$INTERVAL" ] || [ "$INTERVAL" = "$(unit_interval)" ] || INTERVAL_CHANGE=1
 IFACE_CHANGE=""

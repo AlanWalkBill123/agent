@@ -77,6 +77,22 @@ done | tee fingerprints.txt
   a node trusts a key only after you have compared it with this record.
   Never compare against a key or fingerprint that came with a download.
 
+### 3.1 The Linux 增强版 bootstrap (once per key set)
+
+The bootstrap (`scripts/custom-linux/bootstrap.sh`, `custom/LINUX.md` →
+"Linux 增强版引导脚本") is how this record reaches a VPS without a hub in
+between: it carries both public keys and their fingerprints, and you keep it
+yourself (a Termius snippet, your notes). When you save it:
+
+1. take it from this repository at a release tag, and read it;
+2. compare both fingerprints in its `KEYS` block with this record;
+3. note its SHA-256 here, beside the fingerprints (custom-ci prints the
+   value for every commit, and release notes name it).
+
+Never take it from the hub or from a page the hub shows. It changes only
+with the keys (§7) or when it is itself revised; the first line names its
+revision.
+
 ---
 
 ## 4. Protect and back up the private keys
@@ -226,6 +242,7 @@ publishes exactly those files. Approve only after reading the summary.
 | **`current` key possibly compromised** | 1. Generate a replacement next key. 2. Release N+1 signed with `next`, with the compromised key removed from `release.keys`. 3. Publish an advisory naming the compromised key id: "install only custom-linux-v…N+1 or later; check that the installer prints key `<next id>`". Nodes are still on releases that trust the old key, but nothing installs without a root operator running the installer. Upgrade every node to N+1, verifying with the installed agent as usual. |
 | **Both keys compromised or lost** | Generate a fresh pair (§2–4) and release with it. Nodes cannot verify it: on each node, do a **first switch** again (`custom/LINUX.md`) with the new public key and the fingerprint from your new paper record. The old releases stay installable only as downgrades of nodes still trusting the old keys. Announce the old key ids as revoked. |
 | **A bad release** (not a key problem) | Publish a higher version; nodes refuse to go back without `--allow-downgrade`. Do not delete the old release silently: name it in the notes. |
+| **After any change to `release.keys`** | The bootstrap's `KEYS` block changes with it (custom-ci refuses one that differs). Save the new bootstrap as in §3.1 and replace the old snippet: the old one refuses releases signed by a key it does not hold, which is safe but stops new installs. |
 | **GitHub account compromised** | Your private keys are not there, so nothing can be signed. The attacker can add a key to `release.keys` and build, but nodes running a release you signed refuse anything not signed by your keys. First installs refuse any key whose fingerprint differs from your paper record. Rotate the GitHub credentials, then review `custom/keys/` and the workflow files before the next release. |
 
 ---

@@ -16,7 +16,7 @@ before.
 | Signed by | upstream's `AGENT_SIGNING_KEY` over the binary | the owner's offline Ed25519 key over a manifest |
 | Verified by | the hub, before relaying | the node itself, before installing |
 | Hub route | `/agent/{arch}` | `/agent/custom/<file>` (pinned relay, optional) |
-| Installed by | `curl <hub>/install.sh \| sh` | `install-custom.sh` from a verified release |
+| Installed by | `curl <hub>/install.sh \| sh` (the panel's 「Linux」 tab) | the owner's bootstrap, then `install-custom.sh` from the verified release (the 「Linux 增强版」 tab) |
 | Service | `monitor-agent`, user `monitor-agent`, the unit `install.sh` writes | the same service, user, unit and sandbox, untouched |
 
 The default build of this repository (`cargo build`, no features) is
@@ -33,9 +33,12 @@ unchanged: it compiles `src/exposure/off.rs`, which does nothing.
 - Every 15 minutes; one full snapshot per connection and per change, a short
   `exposure.fresh` otherwise. At most 1,024 endpoints (59 KiB at worst, inside
   the 64 KiB frame); collection stops after 2 s and is then marked partial.
-- **Off by default.** Only root on the node switches it on. The hub can
-  neither switch it on nor change what is collected; the agent sends nothing
-  to a hub that does not announce `capabilities.exposure`.
+- **Only root on the node switches it on.** Choosing Linux 增强版 and running
+  its installation locally is that choice: a fresh install, or the official
+  agent replaced, comes up with collection on. Upgrades and reinstalls keep
+  whatever the node has; `--exposure off` turns it off. The hub can neither
+  switch it on nor change what is collected; the agent sends nothing to a hub
+  that does not announce `capabilities.exposure`.
 - No self-update, no download code. The service account cannot write its
   binary. Upgrades are run by root, locally, through `install-custom.sh`.
 
@@ -103,64 +106,114 @@ node ──verifies──► signature with a key it already has, then every fil
   verify. A compromised hub can withhold a release; it cannot make a node
   install one. The custom path never runs `curl <hub> | sh`.
 
-### First switch from the official agent (independent bootstrap)
+## Linux 增强版引导脚本
 
-Nothing on the node can verify yet, so trust comes from **your own record of
-the key**, made at the key ceremony (`custom/KEY-CEREMONY.md`): the public key
-file you kept and its full fingerprint. A key file downloaded next to the
-artifacts, or from this repository, is never trusted by itself: whoever could
-replace the artifacts could replace it too. Nothing downloaded is executed
-until the key matches your record and both files match the signed manifest.
+The bootstrap (`scripts/custom-linux/bootstrap.sh`) is the independent trust
+for a first install. It is a fixed text the owner keeps, for example as a
+Termius snippet, and runs as root on a VPS. It holds:
 
-```sh
-# as root, in an empty root-owned directory
-umask 077; cd "$(mktemp -d)"
-V=1.3.0.1; ARCH=$(uname -m)   # x86_64 or aarch64
-B=https://github.com/AlanWalkBill123/agent/releases/download/custom-linux-v$V
-M=monitor-agent-custom-$ARCH.manifest
-for f in monitor-agent-custom-$ARCH-unknown-linux-musl $M $M.sig install-custom.sh; do curl -fsSLO "$B/$f"; done
-# release.pem: the public key file from YOUR ceremony record (copy it over);
-# FP: its fingerprint as YOU wrote it down. Not from the download.
-FP=<64 hex digits from your record>
-[ "$(openssl pkey -pubin -in release.pem -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)" = "$FP" ] && echo "key matches the record"
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in $M -sigfile $M.sig     # "Signature Verified Successfully"
-sed -n 's/^file //p' $M | while read -r f size sha; do echo "$sha  $f"; done | sha256sum -c -   # both files OK
-sed -n 's/^\(name\|edition\|version\|arch\) //p' $M                                  # monitor-agent-custom, custom-linux, $V, $ARCH
-# only now is the installer trusted; it checks all of this again itself:
-sh ./install-custom.sh --first-install --trust-key release.pem --fingerprint "$FP" [--exposure on]
+- both production public keys with their full fingerprints (`KEYS`);
+- the code that downloads one release, checks it, and only then runs its
+  installer.
+
+**Saving it, once.** Take it from this repository at a release tag, read it,
+and compare both fingerprints in `KEYS` with your own key-ceremony record.
+Record its SHA-256 next to them; custom-ci prints it, and every release's
+notes name it. It changes only when the keys rotate or the bootstrap itself
+is revised (`bootstrap 1` in its first line).
+
+**Using it.** The panel's 「Linux 增强版」 tab shows one line:
+
+```
+monitor-enhanced server=https://hub.example.com token=<token> source=hub version=1.3.0.2 [interval=N] [iface=LIST]
 ```
 
-The installer copies the four files into a private directory, refuses a key
-whose fingerprint is not the one given, verifies the signature with
-`openssl pkeyutl -verify -rawin` (OpenSSL 3), checks the key id, name,
-edition, architecture and both files' sizes and hashes, has the new binary
-verify its own release, and only then stops the service and swaps the binary.
-The unit, the env file and the user are left as they are; the unit must still
-carry `User=monitor-agent`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
-`ProtectHome=yes` and `PrivateDevices=yes`, or the installer refuses. A binary
-that does not start is replaced by the previous one and the service restarted.
-After the switch, `monitor-agent release-keys` prints the fingerprints the
-installed edition trusts: compare them with your record once.
+Run the saved bootstrap on the VPS; it asks for that line; paste it. The line
+is data: each word is checked against a fixed pattern (`token` is letters and
+digits, `server` a scheme, host and port, `version` four numbers) and none of
+it is executed. Then the bootstrap:
 
-Without OpenSSL 3 on the node: run the same checks on your own computer
-(the block above up to the installer, with `shasum -a 256` on macOS), note
-`sha256sum $M`, copy the four files over, and run
-`install-custom.sh --first-install --manifest-sha256 <hex>`; the node then
-checks that it holds exactly that manifest and every file against it.
+1. checks it runs as root with curl, sha256sum and OpenSSL 3 or later;
+2. refuses to move a machine that already holds another node's token unless
+   you type `yes` (the line itself never says so);
+3. downloads the four files from the source the line names (the hub's relay,
+   or the GitHub release of that version);
+4. checks the manifest: format, name, edition `custom-linux`, this machine's
+   architecture, the version the line asked for;
+5. picks the key the manifest names from `KEYS` -- a key not in the
+   bootstrap is refused -- checks it against its own fingerprint, and
+   verifies the Ed25519 signature;
+6. checks both files' sizes and SHA-256 against the signed manifest;
+7. only now runs the verified `install-custom.sh` (with `--first-install
+   --trust-key --fingerprint`), which checks all of it again from a private
+   copy before changing anything.
 
-Optional provenance check on any machine with `gh`:
-`gh attestation verify <file> --repo AlanWalkBill123/agent --signer-workflow AlanWalkBill123/agent/.github/workflows/custom-linux-build.yml`.
+**What the hub can and cannot do here.** The hub provides the line and,
+when chosen, relays the files. A compromised hub could show a wrong line
+(another server, a version it does not have) or serve other files; the
+bootstrap would refuse them, because nothing but a release signed by a key
+in the bootstrap is ever executed. What the hub must never provide is the
+bootstrap itself: a root command copied from a compromised hub could skip
+every check, whatever fingerprint it displays. The panel therefore shows only
+the line and points here.
 
-### Upgrade
+**Without OpenSSL 3** on the node (some minimal images): install it
+(`apt-get install -y openssl`, `apk add openssl`), or verify on another
+machine and run the installer with `--first-install --manifest-sha256 <hex>`
+(below). Nothing is installed without one of the two.
+
+## Installing, switching and updating
+
+One installation command per edition; what it does depends on the machine:
+
+| On the machine | 「Linux」 tab (official `install.sh`) | 「Linux 增强版」 tab (bootstrap + line) |
+|---|---|---|
+| no agent | installs the official agent | installs Linux 增强版, collection **on** |
+| official agent | reinstalls or updates it | replaces it with Linux 增强版, collection **on** |
+| Linux 增强版 | replaces it with the official agent, collection stops | reinstalls or updates it, collection **kept** |
+
+In every case the node, its token, interval, interface rules, the service
+user and the sandbox stay as they are, unless the panel's command carries a
+newly issued token or a changed interval or interface list. A run that finds
+nothing to change says so and does not restart the agent.
+
+- **Fresh install.** `install-custom.sh` runs the official installer
+  embedded in it -- the hub's `install.sh`, byte for byte, checked against
+  its SHA-256, inside the signed file -- with `--binary` and the verified
+  custom binary. No installer is downloaded from the hub, and no official
+  binary is installed first. If anything fails, the install is removed again:
+  no half-installed agent, no new node (the token already belonged to one).
+- **Replacing the official agent.** The binary is swapped and
+  `MONITOR_EXPOSURE=1` added; the env file, the unit and the user are not
+  touched. With a new token, interval or interface list, the embedded
+  official installer rewrites them, as a reinstall from the panel would.
+- **Back to the official agent.** The 「Linux」 tab's command, unchanged:
+  `install.sh` installs the official binary and rewrites `agent.env` without
+  `MONITOR_EXPOSURE`. The hub shows the node as 不支持, keeps what was seen
+  and the baseline, and never reads the switch as ports closing.
+- **Identity.** A machine reporting to another hub is never moved: uninstall
+  it first. Another node's token is applied only when confirmed.
+
+### Update (the update page's 「Linux 增强版」 tab)
 
 ```sh
-umask 077; cd "$(mktemp -d)"     # the four files of the new release, from GitHub or the hub relay
-/opt/monitor/monitor-agent verify-release ./monitor-agent-custom-$ARCH.manifest && sh ./install-custom.sh
+if [ -f /opt/monitor/custom/current/install-custom.sh ]; then sh /opt/monitor/custom/current/install-custom.sh --upgrade --from hub --version 1.3.0.2; else echo '…'; fi
 ```
 
-The installed agent verifies the new release (including the installer about
-to run) with the keys compiled into it, before anything executes. The
-installer verifies again from its private copy.
+It runs only the installer already on the machine (verified when it was
+installed). That installer downloads the release into a private directory,
+has the **installed agent** verify it with the keys compiled into it --
+signature, edition, architecture, both files, no downgrade -- and only then
+runs the new release's installer, which verifies again. Collection stays as
+it is. Already on that version: it says so and exits 0, nothing restarted.
+On a machine without Linux 增强版 it refuses and points to the installation
+command: an update never switches editions. `--from github --version V`
+fetches from the GitHub release instead; `--dry-run` checks everything and
+changes nothing.
+
+Nodes installed by the 1.3.0.1 installer keep that installer, which has no
+`--upgrade`: update them once through the installation command (the bootstrap
+and the line); from then on the update command works.
 
 ### Rollback
 
@@ -168,13 +221,56 @@ installer verifies again from its private copy.
 `/opt/monitor/custom/{current,previous}` (root-only).
 
 ```sh
-sudo sh /opt/monitor/custom/current/install-custom.sh --rollback   # previous custom release, re-verified
-sudo sh ./install-custom.sh --allow-downgrade                      # any older signed release, explicitly
-curl -fsSL https://<hub>/install.sh | sudo sh -s -- --upgrade     # back to the official agent
+sh /opt/monitor/custom/current/install-custom.sh --rollback   # previous custom release, re-verified
+sh ./install-custom.sh --allow-downgrade                      # any older signed release, explicitly
 ```
 
 A downgrade is refused unless `--rollback` or `--allow-downgrade` is given;
 either way the signature and every file are verified.
+
+### What the installer guarantees
+
+- **Order.** Nothing is executed before its signature and hashes are checked
+  (by the bootstrap and again by the installer for a first install; by the
+  installed agent for an update).
+- **One run at a time.** A lock (`/run/monitor-agent-custom.lock`); a lock
+  left by a run that died is taken over.
+- **Interrupted runs.** Before stopping the agent the installer saves the
+  binary, env file and service definition in `/opt/monitor/.custom-txn`. A
+  later run that finds it puts them back first; an unfinished fresh install
+  is removed; an interrupted rotation of the kept releases is completed.
+- **Health.** The service must be running and report the new version, or the
+  previous binary and configuration are restored and restarted. The agent's
+  `connected to` line is then awaited for 60 s
+  (`MONITOR_CONNECT_WAIT`); without it the install stands and the installer
+  exits 3, saying the connection is unconfirmed: a hub being upgraded or a
+  network away is not a broken install.
+- **Exit status.** 0 done or nothing to do; 1 failed, previous state back;
+  3 connection unconfirmed; 4 refused before anything changed.
+
+### Without the bootstrap (manual, or without OpenSSL 3 on the node)
+
+```sh
+# as root, in an empty root-owned directory
+umask 077; cd "$(mktemp -d)"
+V=1.3.0.2; ARCH=$(uname -m)   # x86_64 or aarch64
+B=https://github.com/AlanWalkBill123/agent/releases/download/custom-linux-v$V
+M=monitor-agent-custom-$ARCH.manifest
+for f in monitor-agent-custom-$ARCH-unknown-linux-musl $M $M.sig install-custom.sh; do curl -fsSLO "$B/$f"; done
+# release.pem: the public key file from YOUR ceremony record; FP: its fingerprint as YOU wrote it down.
+FP=<64 hex digits from your record>
+[ "$(openssl pkey -pubin -in release.pem -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)" = "$FP" ] && echo "key matches the record"
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in $M -sigfile $M.sig     # "Signature Verified Successfully"
+sed -n 's/^file //p' $M | while read -r f size sha; do echo "$sha  $f"; done | sha256sum -c -   # both files OK
+sh ./install-custom.sh --first-install --trust-key release.pem --fingerprint "$FP" [--server URL --token-file F]
+```
+
+Without OpenSSL 3 on the node: run the same checks on your own computer
+(`shasum -a 256` on macOS), note `sha256sum $M`, copy the four files over,
+and run `install-custom.sh --first-install --manifest-sha256 <hex>`.
+
+Optional provenance check on any machine with `gh`:
+`gh attestation verify <file> --repo AlanWalkBill123/agent --signer-workflow AlanWalkBill123/agent/.github/workflows/custom-linux-build.yml`.
 
 ## Releasing (two stages, offline signing between)
 
@@ -281,6 +377,11 @@ done
   and re-bootstrap every node through the first-switch procedure with the new
   public key from the repository (`--first-install --trust-key`). The
   installed edition would refuse the new key; that is the intended worst case.
+- **The bootstrap follows the keys.** Every rotation changes
+  `release.keys`, so the bootstrap's `KEYS` block changes with it (custom-ci
+  refuses a bootstrap that differs from `release.keys`). Save the new
+  bootstrap, compare its fingerprints with your record, and replace the old
+  snippet; the old one refuses releases signed with a key it does not hold.
 - **Revoking a release** (a bad build): publish a higher version; nodes
   never accept a lower one without `--allow-downgrade`. A GitHub release can be
   deleted, but nodes that saved its files can still install them as a
@@ -291,14 +392,29 @@ done
 - Unit tests (`cargo test --features custom-linux`, and `--features test-keys`):
   manifest parsing, every refusal, downgrade rules, the key file, the
   collector against fixtures and the real tables, the 64 KiB bound.
-- `custom-ci` job `custom-linux` (amd64 and arm64 runners, as root): the
-  official agent installed by the hub's `install.sh`, then
-  `scripts/custom-linux/test-edition.sh`: first switch, upgrade, rollback,
-  authorised downgrade, every refusal (untrusted key, forged key id, altered
-  binary or installer, another architecture, the other edition, a wrong
-  manifest hash, a downgrade), exposure on and off, collection as
-  `monitor-agent` under every directive of the unit, `ProcSubset=pid` read as
-  unsupported, and the switch back to the official agent. The same under
-  OpenRC in an Alpine container.
+- `custom-ci` job `custom-linux` (amd64 and arm64 runners, as root):
+  `scripts/custom-linux/test-edition.sh` runs the whole lifecycle through the
+  bootstrap (holding a throwaway key) and a local stand-in for the relay:
+  fresh install; the same command again (nothing changed, no restart);
+  custom → official → custom, twice more; update, up-to-date update, rollback
+  and back; exposure off kept by update and reinstall, on kept by rollback;
+  downgrades refused; another token only when confirmed, another hub never;
+  a node installed by the 1.3.0.1 installer updated through the installation
+  command; every refusal (key not in the bootstrap, forged key id,
+  substituted key or fingerprint in the bootstrap, altered binary, altered
+  installer, a signed installer whose embedded official installer is not the
+  reviewed one, another architecture or edition, a version not served, a
+  truncated download, an unreachable source, a 404, a line that is not the
+  panel's, a smuggled shell command); a held lock, a stale lock, a run
+  interrupted mid-change, an interrupted rotation; a release whose service
+  fails to start (rolled back); IPv6 only (GitHub unreachable, the relay over
+  `[::1]`); collection as `monitor-agent` under every directive of the unit.
+  The same on Debian 13 (systemd, 96 MB of memory), under OpenRC in Alpine,
+  and, time-boxed, in an unprivileged LXC container.
+- The bootstrap's `KEYS` must equal `release.keys`, and the embedded official
+  installer its recorded SHA-256; custom-ci checks both and reports when the
+  hub's `install.sh` has moved on.
 - The hub's `custom-ci` runs `scripts/custom-exposure-e2e.sh` against this
-  edition built from the branch of the same name.
+  edition built from the branch of the same name, and
+  `scripts/custom-lifecycle-e2e.sh`: the same lifecycle against a real hub,
+  with the panel's own commands and the hub's own `install.sh`.
