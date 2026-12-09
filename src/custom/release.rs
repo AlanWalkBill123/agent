@@ -527,6 +527,29 @@ mod tests {
     }
 
     #[test]
+    fn versions_order_across_upstream_releases_and_revision_resets() {
+        // The sync resets LINUX_REVISION to 1 on every new upstream version, so
+        // a reset revision must still order after any revision of the previous
+        // upstream version: patch, minor and major changes alike, and numbers
+        // compared as numbers, not text.
+        let ordered = [
+            "1.3.0.1", "1.3.0.2", "1.3.0.9", "1.3.0.10", "1.3.1.1", "1.3.9.4", "1.3.10.1", "1.4.0.1",
+            "1.10.0.1", "2.0.0.1",
+        ];
+        for pair in ordered.windows(2) {
+            assert!(numbers(pair[0]) < numbers(pair[1]), "{} before {}", pair[0], pair[1]);
+            assert!(is_version(pair[0]) && is_version(pair[1]));
+        }
+        assert_eq!(numbers("1.3.0.2"), numbers("1.3.0.2"));
+        // An upstream pre-release or a three-part version is not a custom
+        // version at all: the build's version test and the manifest parser
+        // refuse it rather than ordering it somewhere.
+        for bad in ["1.4.0-beta.1.1", "1.4.0", "1.4.0.1.1", "1.4.0.x", "", "1..0.1"] {
+            assert!(!is_version(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn a_key_line_naming_another_key_is_refused() {
         let s = Signer::new();
         let (_b, path) = bundle(&s, "x86_64", 62, |m| m.key = "0000000000000000".into());

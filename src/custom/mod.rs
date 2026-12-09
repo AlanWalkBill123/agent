@@ -14,8 +14,8 @@ use anyhow::{bail, Result};
 /// This edition's own revision on top of the upstream version. Digits and
 /// dots only, so the hub's version comparison orders it. Reset to 1 when the
 /// upstream version changes (scripts/custom-upstream-sync.sh).
-pub const LINUX_REVISION: &str = "1";
-pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "1");
+pub const LINUX_REVISION: &str = "2";
+pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "2");
 
 /// What the hello announces, and what a manifest must name. A test-key build
 /// is a different edition, so neither side can take one for the other.

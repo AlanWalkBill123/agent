@@ -4,7 +4,8 @@
 #   ci-build.sh WORK OFFICIAL_INSTALL_SH
 # Two throwaway Ed25519 key pairs, made here and never kept; test-key builds
 # reporting 1.3.0.<N> and 1.3.0.<N+1>; a production-key build; the official
-# agent's latest release binary; the official installer.
+# agent's latest release binary; the official installer; the custom installer
+# published with custom-linux-v1.3.0.1.
 set -eu
 W=$1
 mkdir -p "$W/v1" "$W/v2"
@@ -36,6 +37,11 @@ cp "target/$T/release/monitor-agent" "$W/fork-default"
 curl -fsSL -o "$W/official" "https://github.com/monitor-probe/agent/releases/latest/download/monitor-agent-$T"
 chmod +x "$W/official" "$W/prod" "$W/fork-default"
 cp "$2" "$W/install.sh"
+# The installer published with custom-linux-v1.3.0.1, as nodes installed from
+# that release keep it: the migration from it is part of the lifecycle test.
+curl -fsSL -o "$W/legacy-install-custom.sh" \
+	https://github.com/AlanWalkBill123/agent/releases/download/custom-linux-v1.3.0.1/install-custom.sh
+echo "113c8e9959563285c7bd23730802de1664ae949338e7e66c60cd3b35b1028905  $W/legacy-install-custom.sh" | sha256sum -c -
 "$W/v1/$B" version
 "$W/v2/$B" version
 "$W/prod" version
