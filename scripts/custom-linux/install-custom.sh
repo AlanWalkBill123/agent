@@ -1104,7 +1104,9 @@ chmod 0755 "$STAGE/$BINARY"
 TOKEN=""
 if [ -n "$TOKEN_FILE" ]; then
 	TOKEN=$(head -n 1 "$TOKEN_FILE" | tr -d '\r\n')
-	echo "$TOKEN" | grep -Eqx '[A-Za-z0-9_-]{8,256}' || die "--token-file does not hold a node token"
+	# A plain class and a length test: BusyBox grep refuses bounds above 255.
+	echo "$TOKEN" | grep -Eqx '[A-Za-z0-9_-]+' && [ "${#TOKEN}" -ge 8 ] && [ "${#TOKEN}" -le 256 ] ||
+		die "--token-file does not hold a node token"
 fi
 CUR_SERVER=$(env_value MONITOR_SERVER)
 CUR_TOKEN=$(env_value MONITOR_TOKEN)

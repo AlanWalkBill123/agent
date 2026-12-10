@@ -68,7 +68,8 @@ done
 SERVER=${SERVER%/}
 echo "$SERVER" | grep -Eqx 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?|https?://\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?' ||
 	die "server 不是 hub 地址：$SERVER"
-echo "$TOKEN" | grep -Eqx '[A-Za-z0-9_-]{8,256}' || die "token 无效"
+# A plain class and a length test: BusyBox grep refuses bounds above 255.
+echo "$TOKEN" | grep -Eqx '[A-Za-z0-9_-]+' && [ "${#TOKEN}" -ge 8 ] && [ "${#TOKEN}" -le 256 ] || die "token 无效"
 echo "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' || die "version 无效：$VERSION"
 case "$SOURCE" in
 hub) BASE="$SERVER/agent/custom" ;;
