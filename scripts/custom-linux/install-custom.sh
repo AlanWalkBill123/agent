@@ -1073,7 +1073,22 @@ if [ "$STATE" != custom ] || [ -n "$FIRST" ]; then
 	else
 		die "--first-install needs --trust-key FILE --fingerprint HEX, or --manifest-sha256 HEX"
 	fi
-	[ "$(head -n 1 "$STAGE/$MANIFEST")" = "monitor-agent-manifest 1" ] || refuse "not a manifest this installer knows"
+	# The canonical layout, line by line: ten lines, exactly one binary entry
+	# for this machine and one installer entry, nothing duplicated or added.
+	awk -v b="$BINARY" '
+		{ n++; split($0, w, " ") }
+		n == 1 && $0 != "monitor-agent-manifest 1" { bad = 1 }
+		n == 2 && w[1] != "name" { bad = 1 }
+		n == 3 && w[1] != "edition" { bad = 1 }
+		n == 4 && w[1] != "version" { bad = 1 }
+		n == 5 && w[1] != "arch" { bad = 1 }
+		n == 6 && !(w[1] == "file" && w[2] == b && NF == 4) { bad = 1 }
+		n == 7 && !(w[1] == "file" && w[2] == "install-custom.sh" && NF == 4) { bad = 1 }
+		n == 8 && w[1] != "commit" { bad = 1 }
+		n == 9 && w[1] != "built" { bad = 1 }
+		n == 10 && w[1] != "key" { bad = 1 }
+		END { exit (bad || n != 10) }' "$STAGE/$MANIFEST" ||
+		refuse "not a manifest this installer knows (exactly one binary and one installer entry, in the canonical layout)"
 	[ "$(field name)" = "$NAME" ] || refuse "the manifest is not for $NAME"
 	[ "$(field edition)" = "$EDITION_EXPECTED" ] || refuse "the manifest is for edition $(field edition)"
 	[ "$(field arch)" = "$ARCH" ] || refuse "the manifest is for $(field arch), this machine is $ARCH"

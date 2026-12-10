@@ -138,15 +138,56 @@ it is executed. Then the bootstrap:
    you type `yes` (the line itself never says so);
 3. downloads the four files from the source the line names (the hub's relay,
    or the GitHub release of that version);
-4. checks the manifest: format, name, edition `custom-linux`, this machine's
-   architecture, the version the line asked for;
+4. checks the manifest: the canonical ten-line layout with exactly one
+   binary entry for this machine and one installer entry (a duplicated,
+   missing or extra entry is refused), name, edition `custom-linux`, this
+   machine's architecture, the version the line asked for;
 5. picks the key the manifest names from `KEYS` -- a key not in the
    bootstrap is refused -- checks it against its own fingerprint, and
    verifies the Ed25519 signature;
 6. checks both files' sizes and SHA-256 against the signed manifest;
-7. only now runs the verified `install-custom.sh` (with `--first-install
-   --trust-key --fingerprint`), which checks all of it again from a private
-   copy before changing anything.
+7. if Linux 增强版 is already installed, has **the installed agent** verify
+   the release as well (`monitor-agent verify-release`: its own compiled-in
+   keys, its downgrade rule). An older bootstrap that still holds a key the
+   installed agent no longer trusts cannot get past it; a refusal or a
+   failure of that check stops everything;
+8. only now runs the verified `install-custom.sh` (with `--first-install
+   --trust-key --fingerprint`, and no input), which checks all of it again
+   from a private copy before changing anything.
+
+**What else is in the terminal is discarded.** After reading the line, before
+and after its one question, and on exit (also after Ctrl-C or termination),
+the bootstrap reads and throws away whatever else is waiting in the
+terminal's input -- the rest of a multi-line paste, something typed
+meanwhile -- and says how many bytes it dropped; it then restores the
+terminal's settings exactly as they were before the prompt. This is a
+precaution, not a security boundary: it stops reading once the terminal has
+been quiet for 0.3 s, and input that arrives after the bootstrap has ended
+(a slow connection delivering the end of a paste late, typing after it
+returns) goes to the shell as usual. Paste one line at the prompt, and look
+at the clipboard before pasting into a root shell.
+
+**Token handling, and its limits.**
+- The token is in the line you paste, so the terminal shows it, and it ends
+  up wherever the terminal keeps its screen: Termius scrollback and session
+  logs, the clipboard and any clipboard history. The official 「Linux」
+  command has the same property.
+- The bootstrap writes it to a 0600 file inside its own 0700 temporary
+  directory (`mktemp -d`), which is removed on exit, including Ctrl-C,
+  hang-up and termination. **SIGKILL, a crash or a power loss cannot run any
+  cleanup**: the directory then stays in `/tmp` (root-only) until the
+  system's tmp cleaning or a reboot removes it.
+- For a fresh install or a token change, the embedded official installer
+  receives it as `--token` on its command line, exactly as the official
+  command does: for those few seconds, other local users can see it in the
+  process list (`ps`). On a VPS with other users, prefer installing before
+  adding them.
+- While the agent is being replaced, the installer keeps a root-only copy of
+  `agent.env` (which holds the token) in `/opt/monitor/.custom-txn`; it is
+  removed when the install completes, and a run killed outright leaves it
+  for the next run's recovery to restore and remove.
+- The token is never written to a log, and refusals show at most its last
+  four characters.
 
 **What the hub can and cannot do here.** The hub provides the line and,
 when chosen, relays the files. A compromised hub could show a wrong line
@@ -431,6 +472,15 @@ done
   `[::1]`); collection as `monitor-agent` under every directive of the unit.
   The same on Debian 13 (systemd, 96 MB of memory), under OpenRC in Alpine,
   and, time-boxed, in an unprivileged LXC container.
+- The same job also tests: the installed agent refusing, before any
+  downloaded file runs, a release signed by a key an older bootstrap still
+  holds and an older signed release (an installer that would leave a marker
+  never runs); manifests with a duplicated or an extra file entry; and,
+  through a pseudo-terminal with the saved snippet pasted into an
+  interactive root shell, a multi-line paste, input arriving during the
+  install, a pasted `yes` after the line, Ctrl-C and SIGTERM during a hanging
+  download -- nothing reaching the shell, no temporary directory or token
+  left, the terminal's settings restored exactly.
 - The bootstrap's `KEYS` must equal `release.keys`, and the embedded official
   installer its recorded SHA-256; custom-ci checks both and reports when the
   hub's `install.sh` has moved on.
