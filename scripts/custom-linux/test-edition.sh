@@ -366,7 +366,7 @@ mkdir -m 0700 "$TXN"
 echo swap >"$TXN/phase"
 cp -p "$BIN" "$TXN/bin"
 cp -p "$ENVF" "$TXN/env"
-cp -p "$SVC" "$TXN/unit" 2>/dev/null || cp -p "$SVC" "$TXN/rc"
+if [ "$INIT" = systemd ]; then cp -p "$SVC" "$TXN/unit"; else cp -p "$SVC" "$TXN/rc"; fi
 GOOD=$(state)
 if [ "$INIT" = systemd ]; then systemctl stop monitor-agent; else rc-service monitor-agent stop >/dev/null; fi
 cp "$W/official" "$BIN"
