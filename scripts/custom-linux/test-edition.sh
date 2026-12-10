@@ -145,12 +145,19 @@ refused() {
 
 bundle good1 v1
 bundle good2 v2
-bundle wrongkey v1 "$EDITION" other
-bundle prodedition v1 custom-linux
+# The attack bundles carry the version the line asks for (V2), so each is
+# refused by the check it names, not by the version check before it.
+bundle wrongkey v2 "$EDITION" other
+bundle prodedition v2 custom-linux
 other_arch=x86_64
 [ "$ARCH" = x86_64 ] && other_arch=aarch64
-bundle wrongarch v1 "$EDITION" key "$other_arch"
-bundle forged v1 "$EDITION" other "" pub
+bundle wrongarch v2 "$EDITION" key "$other_arch"
+# Named for this machine, but the manifest inside says the other architecture.
+bundle otherarch v2 "$EDITION" key "$other_arch"
+for f in "$NAME-$other_arch.manifest" "$NAME-$other_arch.manifest.sig" "$NAME-$other_arch-unknown-linux-musl"; do
+	mv "$W/otherarch/$f" "$W/otherarch/$(echo "$f" | sed "s/$other_arch/$ARCH/")"
+done
+bundle forged v2 "$EDITION" other "" pub
 bundle tampered v2
 printf 'x' >>"$W/tampered/$NAME-$ARCH-unknown-linux-musl"
 bundle badinstaller v2
@@ -282,6 +289,7 @@ pass "a reissued token and a new interval are applied only when given and confir
 # ==== 11. what a compromised source or bootstrap cannot do ====
 for case in "wrongkey:signed by a key the bootstrap does not hold" \
 	"forged:naming the trusted key, signed by another" \
+	"otherarch:this machine's file names around another architecture's manifest" \
 	"tampered:binary altered after signing" \
 	"badinstaller:installer altered after signing" \
 	"wrongarch:manifest for another architecture" \
@@ -289,6 +297,16 @@ for case in "wrongkey:signed by a key the bootstrap does not hold" \
 	"truncated:a truncated download"; do
 	relay "${case%%:*}"
 	refused "${case#*:}" boot source=hub version="$V2"
+	# Each refused for its own reason.
+	case "${case%%:*}" in
+	wrongkey) grep -q '不在你保存的引导脚本里' "$W/out" ;;
+	forged) grep -q '签名校验失败' "$W/out" ;;
+	otherarch) grep -q '清单不符' "$W/out" ;;
+	tampered | truncated) grep -q '与签名清单不符' "$W/out" ;;
+	badinstaller) grep -q 'install-custom.sh 与签名清单不符' "$W/out" ;;
+	wrongarch) grep -q '下载 .* 失败' "$W/out" ;;
+	prodedition) grep -q 'custom-linux 1.3' "$W/out" ;;
+	esac || fail "${case#*:}: refused for another reason"
 done
 relay badofficial
 # Signed and installed only where the embedded installer is needed: a token change.
@@ -372,7 +390,8 @@ pass "an interrupted rotation of the kept releases is completed"
 # ==== 14. a release that does not start is rolled back ====
 if [ "$INIT" = systemd ]; then
 	BAD=$(sha256sum "$W/good2/$NAME-$ARCH-unknown-linux-musl" | cut -d' ' -f1)
-	expect 3 "back to $V1" sh "$KEEP/current/install-custom.sh" --rollback
+	# An explicitly authorised downgrade, so that the next update is a real one.
+	expect 3 "back to $V1" sh "$W/good1/install-custom.sh" --allow-downgrade
 	version_is "$V1 $EDITION"
 	mkdir -p /etc/systemd/system/monitor-agent.service.d
 	printf '#!/bin/sh\n[ "$(sha256sum /opt/monitor/monitor-agent | cut -c1-64)" != %s ]\n' "$BAD" >/usr/local/sbin/monitor-test-fail
