@@ -301,7 +301,7 @@ for case in "wrongkey:signed by a key the bootstrap does not hold" \
 	case "${case%%:*}" in
 	wrongkey) grep -q '不在你保存的引导脚本里' "$W/out" ;;
 	forged) grep -q '签名校验失败' "$W/out" ;;
-	otherarch) grep -q '清单不符' "$W/out" ;;
+	otherarch) grep -q '清单格式不符' "$W/out" ;;
 	tampered | truncated) grep -q '与签名清单不符' "$W/out" ;;
 	badinstaller) grep -q 'install-custom.sh 与签名清单不符' "$W/out" ;;
 	wrongarch) grep -q '下载 .* 失败' "$W/out" ;;
