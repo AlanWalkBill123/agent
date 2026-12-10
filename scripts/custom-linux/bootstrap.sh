@@ -99,7 +99,11 @@ esac
 M=monitor-agent-custom-$ARCH.manifest
 B=monitor-agent-custom-$ARCH-unknown-linux-musl
 D=$(mktemp -d)
+# The directory holds the node token for the installer: removed on every
+# exit, including Ctrl-C and termination (dash runs no EXIT trap for those
+# unless they are turned into an exit).
 trap 'rm -rf "$D"' EXIT
+trap 'exit 1' HUP INT TERM
 echo "下载 Linux 增强版 $VERSION（$ARCH）：$BASE"
 for f in "$M" "$M.sig" "$B" install-custom.sh; do
 	curl -fsSL --connect-timeout 20 --max-time 300 --retry 2 -o "$D/$f" "$BASE/$f" ||
@@ -140,6 +144,7 @@ set -- --bundle "$D" --first-install --trust-key "$D/release.pem" --fingerprint 
 [ -z "$REPLACE" ] || set -- "$@" --replace-token
 [ -z "$DRY" ] || set -- "$@" --dry-run
 rc=0
-sh "$D/install-custom.sh" "$@" || rc=$?
+# No input: this script arrives on standard input, which is not the installer's.
+sh "$D/install-custom.sh" "$@" </dev/null || rc=$?
 exit "$rc"
 MONITOR_ENHANCED

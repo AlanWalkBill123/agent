@@ -157,6 +157,28 @@ bootstrap itself: a root command copied from a compromised hub could skip
 every check, whatever fingerprint it displays. The panel therefore shows only
 the line and points here.
 
+### Updating the bootstrap (key rotation, revocation, compromise)
+
+The bootstrap trusts exactly the keys in its `KEYS` block, so it changes
+whenever `custom/keys/release.keys` does; custom-ci refuses a bootstrap that
+differs from `release.keys`. Keys `A` (current), `B` (next), `C` a new one:
+
+| Event | `release.keys` after | Old snippet {A, B} | What you do |
+|---|---|---|---|
+| **Planned rotation** | {B current, C next}; release N signed with B | still installs N and every release signed with B | Replace the snippet when N is published, before any release is signed with C (the old one would refuse it). No hurry otherwise. |
+| **`A` lost** (not exposed) | as a rotation | as a rotation | As a rotation. |
+| **`A` possibly compromised** | {B current, C next}, A removed; N+1 signed with B | **still trusts A**: someone holding A could sign files it would install on a fresh VPS | Replace the snippet **at once**, before any new install, and delete every copy of the old one (Termius syncs snippets: delete it there too). Installed nodes are not at risk from the snippet: they verify updates with their compiled-in keys, which drop A with N+1. |
+| **Both keys compromised or lost** | a new pair {D, E} | refuses every new release (safe, but stops new installs) | Replace the snippet with the new one; re-bootstrap installed nodes as described under "Rotation, revocation and compromise". |
+| **The bootstrap itself revised** (same keys) | unchanged | keeps working | Replace it when convenient; the first line's `bootstrap N` tells versions apart. |
+
+Each time, as when you first saved it: take `scripts/custom-linux/bootstrap.sh`
+from the release tag that ships the new keys, read it, compare **every**
+fingerprint in `KEYS` with your own ceremony record (the new key's from the
+new ceremony), check that a removed key is gone, record the new SHA-256
+(custom-ci prints it) beside your fingerprints, replace the saved snippet,
+and delete the old one. Never accept a bootstrap whose `KEYS` you have not
+compared yourself, whatever the hub or a page shows.
+
 **Without OpenSSL 3** on the node (some minimal images): install it
 (`apt-get install -y openssl`, `apk add openssl`), or verify on another
 machine and run the installer with `--first-install --manifest-sha256 <hex>`
@@ -377,11 +399,9 @@ done
   and re-bootstrap every node through the first-switch procedure with the new
   public key from the repository (`--first-install --trust-key`). The
   installed edition would refuse the new key; that is the intended worst case.
-- **The bootstrap follows the keys.** Every rotation changes
-  `release.keys`, so the bootstrap's `KEYS` block changes with it (custom-ci
-  refuses a bootstrap that differs from `release.keys`). Save the new
-  bootstrap, compare its fingerprints with your record, and replace the old
-  snippet; the old one refuses releases signed with a key it does not hold.
+- **The bootstrap follows the keys:** see "Updating the bootstrap" above. On
+  a suspected compromise the old snippet must be replaced and deleted at
+  once, because it still trusts the compromised key.
 - **Revoking a release** (a bad build): publish a higher version; nodes
   never accept a lower one without `--allow-downgrade`. A GitHub release can be
   deleted, but nodes that saved its files can still install them as a
