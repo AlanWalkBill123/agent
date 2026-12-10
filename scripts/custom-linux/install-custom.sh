@@ -986,7 +986,9 @@ if [ -n "$UPGRADE" ]; then
 	github)
 		[ -n "$WANT_VERSION" ] || die "--from github needs --version"
 		base="$GITHUB_RELEASES/custom-linux-v$WANT_VERSION" ;;
-	https://* | http://127.0.0.1* | http://localhost*) base="${FROM%/}" ;;
+	# Plain http only on this machine's loopback (a local mirror, the tests);
+	# the signature is checked either way.
+	https://* | http://127.0.0.1[:/]* | http://localhost[:/]* | "http://[::1]"[:/]*) base="${FROM%/}" ;;
 	*) die "--from takes hub, github or an https:// address" ;;
 	esac
 	command -v curl >/dev/null || die "curl is needed to download a release"
