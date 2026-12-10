@@ -434,7 +434,9 @@ time.sleep(90)
 ' &
 LISTENERS=$!
 sleep 1
-if [ "$INIT" = systemd ]; then
+# The unit's sandbox through a transient unit where systemd can start one (not
+# inside a Docker container); there, as on OpenRC, as the service user.
+if [ "$INIT" = systemd ] && systemd-run --quiet --wait --pipe --collect true >/dev/null 2>&1; then
 	sandbox() {
 		systemd-run --quiet --wait --pipe --collect -p User=monitor-agent -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes \
 			-p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
