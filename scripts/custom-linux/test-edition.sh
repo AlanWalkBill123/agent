@@ -444,8 +444,15 @@ if [ "$INIT" = systemd ] && systemd-run --quiet --wait --pipe --collect true >/d
 	}
 	sandbox >"$W/exposure.json" 2>"$W/exposure.err"
 	sandbox -p ProcSubset=pid >"$W/hidden.json" 2>/dev/null
-	grep -q '"status":"unsupported"' "$W/hidden.json" || fail "ProcSubset=pid did not read as unsupported: $(cat "$W/hidden.json")"
-	pass "a sandbox hiding /proc/net reads as unsupported, not as no ports"
+	if grep -q '"status":"unsupported"' "$W/hidden.json"; then
+		pass "a sandbox hiding /proc/net reads as unsupported, not as no ports"
+	elif systemd-detect-virt -c -q 2>/dev/null; then
+		# An unprivileged container (LXC) cannot mount a pid-only /proc, so
+		# systemd leaves ProcSubset unapplied there; nothing is hidden to test.
+		echo "SKIP  ProcSubset=pid is not enforced in this container ($(systemd-detect-virt -c))"
+	else
+		fail "ProcSubset=pid did not read as unsupported: $(cat "$W/hidden.json")"
+	fi
 else
 	su -s /bin/sh monitor-agent -c "$BIN exposure-check" >"$W/exposure.json" 2>"$W/exposure.err"
 fi
