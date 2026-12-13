@@ -3,8 +3,10 @@
 The full guide covers both forks and their coordination. It lives in the hub
 repository:
 https://github.com/AlanWalkBill123/monitor/blob/custom/custom/MAINTENANCE.md
-(one-page version: `custom/QUICKSTART.md` there). What follows is specific to
-this repository.
+(one-page version: `custom/QUICKSTART.md` there). Project status, open
+issues and the maintenance schedule for both repositories:
+https://github.com/AlanWalkBill123/monitor/blob/custom/custom/HANDOVER.md.
+What follows is specific to this repository.
 
 | | |
 |---|---|

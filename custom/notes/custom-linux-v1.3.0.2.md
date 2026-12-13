@@ -1,4 +1,4 @@
-Draft, not yet released: build, offline signing and publication wait for the owner.
+Published 2026-12-10 (build run 48474605676, publish run 48481205984, commit `cf4653a`).
 
 **Custom Linux agent edition** (Linux 增强版) 1.3.0.2, built on the official agent **monitor-probe/agent v1.3.0**. The agent itself is unchanged from 1.3.0.1 apart from its version; this release changes how it is installed, switched and updated.
 
