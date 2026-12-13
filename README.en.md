@@ -32,10 +32,10 @@ issues here, not upstream.
 
 | Item | Version |
 |---|---|
-| Upstream baseline | [monitor-probe/agent v1.3.0](https://github.com/monitor-probe/agent/releases/tag/v1.3.0) (`4fcf86b`, recorded in [`custom/UPSTREAM`](custom/UPSTREAM)) |
-| Windows agent | [`custom-v1.3.0.2`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-v1.3.0.2), reports `1.3.0.2` |
-| Linux enhanced edition | [`custom-linux-v1.3.0.2`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-linux-v1.3.0.2), reports `1.3.0.2`, signing key `c826f2eb00a37af9` |
-| Official Linux agent | upstream v1.3.0, unchanged |
+| Upstream baseline | [monitor-probe/agent v1.3.1](https://github.com/monitor-probe/agent/releases/tag/v1.3.1) (`9f632a5`, recorded in [`custom/UPSTREAM`](custom/UPSTREAM)) |
+| Windows agent | [`custom-v1.3.1.1`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-v1.3.1.1), reports `1.3.1.1` |
+| Linux enhanced edition | [`custom-linux-v1.3.1.1`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-linux-v1.3.1.1), reports `1.3.1.1`, signing key `c826f2eb00a37af9` |
+| Official Linux agent | upstream v1.3.1, unchanged |
 
 All versions are on the [Releases](https://github.com/AlanWalkBill123/agent/releases) page, and the notes
 for each are in [`custom/notes/`](custom/notes/).
@@ -68,7 +68,7 @@ The Verified column uses two values:
 | Edition | Platform | Verified |
 |---|---|---|
 | Windows agent | Windows 10 / Windows Server 2016 and later, 64-bit, PowerShell 5.1 or 7 | CI: Windows Server 2025 (Hyper-V). Production: one Windows VPS under VMware. Not verified: Server 2016/2019, client Windows, physical machines, other hypervisors, persistence across a reboot on a real VPS |
-| Linux enhanced edition | x86_64, aarch64, statically linked musl; systemd or OpenRC | CI: Ubuntu (amd64, arm64), Debian 13 (96 MB of memory), Alpine (OpenRC), unprivileged LXC (some checks skipped). The one-command install is also tested on Ubuntu 20.04, Debian 11, Ubuntu 24.04, Debian 12 without `openssl`, and Alpine. Production: Debian 13 |
+| Linux enhanced edition | x86_64, aarch64, statically linked musl; systemd or OpenRC | CI: Ubuntu (amd64, arm64), Debian 13 (96 MB of memory), Alpine (OpenRC), unprivileged LXC (some checks skipped). The one-command install is also tested on Ubuntu 20.04, Debian 11, Ubuntu 24.04, Debian 12 without `openssl`, and Alpine. Production: Debian 13; the one-command install (hub custom.11 and later) |
 | Official Linux agent | Linux, as supported upstream | Upstream's responsibility |
 
 ## Installation and updates
@@ -100,13 +100,14 @@ Details: [`custom/LINUX.md`](custom/LINUX.md) and [`custom/WINDOWS.md`](custom/W
 
 | Hub | Windows agent | Linux enhanced edition |
 |---|---|---|
-| Enhanced custom.13 (current) | bundles 1.3.0.2; listening ports ✓ | relays 1.3.0.2; one-command install without OpenSSL |
+| Enhanced v1.6.1-custom.1 (current) | bundles 1.3.1.1; listening ports ✓ | relays 1.3.1.1; one-command install without OpenSSL |
+| Enhanced custom.13 | bundles 1.3.0.2; listening ports ✓ | relays 1.3.0.2; one-command install without OpenSSL |
 | Enhanced custom.11–12 | bundles 1.3.0.2 | relays 1.3.0.2; one-command install without OpenSSL |
 | Enhanced custom.10 | bundles 1.3.0.2 | relays 1.3.0.2; one-command install needs OpenSSL 3 |
 | Enhanced custom.9 | bundles 1.3.0.2 | relays 1.3.0.2; bootstrap and data-line install |
 | Enhanced custom.8 | bundles 1.3.0.2; first release with the listening-port page | relays 1.3.0.1 |
 | Enhanced custom.2–7 | bundles 1.3.0.1; no listening ports | — |
-| Official hub v1.6.0 | Same protocol, so metrics are reported. No Windows install or update commands, and no listening-port data is accepted | Reports as a regular agent. The agent sends no listening-port data to a hub that does not announce that capability |
+| Official hub v1.6.x | Same protocol, so metrics are reported. No Windows install or update commands, and no listening-port data is accepted | Reports as a regular agent. The agent sends no listening-port data to a hub that does not announce that capability |
 
 Use the agents with the current enhanced hub. The hub only bundles or relays published, verified
 agents.
@@ -128,7 +129,7 @@ agents.
 
 All three agents take the same options, `--server`, `--token`, `--interval` and `--iface`, or the matching
 environment variables. Which interfaces are counted and which fields are reported is the same as
-upstream. See the [upstream README](https://github.com/monitor-probe/agent/blob/v1.3.0/README.md) and the
+upstream. See the [upstream README](https://github.com/monitor-probe/agent/blob/v1.3.1/README.md) and the
 [documentation site](https://monitor-document.pages.dev). Windows differences are in
 [`custom/WINDOWS.md`](custom/WINDOWS.md).
 
@@ -180,10 +181,10 @@ signing and releasing are done by hand. Procedures: [`custom/MAINTENANCE.md`](cu
 
 ## Known limitations
 
-- Based on upstream v1.3.0. A new upstream release needs re-integration, testing, a new Windows release
+- Based on upstream v1.3.1. A new upstream release needs re-integration, testing, a new Windows release
   and a newly signed Linux enhanced release.
-- The Linux enhanced 1.3.0.2 installer prints its closing status from before the change. The installed
-  result is correct, and this will be fixed in the next agent release.
+- Where systemd lacks CAP_SYS_ADMIN (unprivileged containers), the official installer leaves out three
+  seccomp sandbox directives from v1.6.1 on, and the Linux enhanced edition follows the same rule.
 - Listening ports are local observations. They prove neither public reachability nor unreachability.
 - Windows environments not yet verified are listed in the table above.
 

@@ -27,10 +27,10 @@
 
 | 项目 | 版本 |
 |---|---|
-| 上游基线 | [monitor-probe/agent v1.3.0](https://github.com/monitor-probe/agent/releases/tag/v1.3.0)（`4fcf86b`，记录在 [`custom/UPSTREAM`](custom/UPSTREAM)） |
-| Windows agent | [`custom-v1.3.0.2`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-v1.3.0.2)，上报版本 `1.3.0.2` |
-| Linux 增强版 | [`custom-linux-v1.3.0.2`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-linux-v1.3.0.2)，上报版本 `1.3.0.2`，签名密钥 `c826f2eb00a37af9` |
-| 官方 Linux agent | 上游 v1.3.0，未改动 |
+| 上游基线 | [monitor-probe/agent v1.3.1](https://github.com/monitor-probe/agent/releases/tag/v1.3.1)（`9f632a5`，记录在 [`custom/UPSTREAM`](custom/UPSTREAM)） |
+| Windows agent | [`custom-v1.3.1.1`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-v1.3.1.1)，上报版本 `1.3.1.1` |
+| Linux 增强版 | [`custom-linux-v1.3.1.1`](https://github.com/AlanWalkBill123/agent/releases/tag/custom-linux-v1.3.1.1)，上报版本 `1.3.1.1`，签名密钥 `c826f2eb00a37af9` |
+| 官方 Linux agent | 上游 v1.3.1，未改动 |
 
 全部版本见 [Releases](https://github.com/AlanWalkBill123/agent/releases)，各版本说明在
 [`custom/notes/`](custom/notes/)。
@@ -58,7 +58,7 @@
 | 版本 | 平台 | 验证 |
 |---|---|---|
 | Windows agent | Windows 10 / Windows Server 2016 及以上，64 位，PowerShell 5.1 或 7 | CI：Windows Server 2025（Hyper-V）。生产：一台 VMware 上的 Windows VPS。未验证：Server 2016/2019、桌面版 Windows、物理机、其他虚拟化平台、真实 VPS 上的重启后持续运行 |
-| Linux 增强版 | x86_64、aarch64，musl 静态链接；systemd 或 OpenRC | CI：Ubuntu（amd64、arm64）、Debian 13（96 MB 内存）、Alpine（OpenRC）、无特权 LXC（部分检查跳过）。一条命令安装另测了 Ubuntu 20.04、Debian 11、Ubuntu 24.04、无 `openssl` 的 Debian 12、Alpine。生产：Debian 13 |
+| Linux 增强版 | x86_64、aarch64，musl 静态链接；systemd 或 OpenRC | CI：Ubuntu（amd64、arm64）、Debian 13（96 MB 内存）、Alpine（OpenRC）、无特权 LXC（部分检查跳过）。一条命令安装另测了 Ubuntu 20.04、Debian 11、Ubuntu 24.04、无 `openssl` 的 Debian 12、Alpine。生产：Debian 13；一条命令安装（hub custom.11 起） |
 | 官方 Linux agent | 上游支持的 Linux | 由上游负责 |
 
 ## 安装与更新
@@ -80,13 +80,14 @@
 
 | Hub | Windows agent | Linux 增强版 |
 |---|---|---|
-| 增强版 custom.13（当前） | 内置 1.3.0.2；监听端口 ✓ | 中转 1.3.0.2；一条命令安装，不需要 OpenSSL |
+| 增强版 v1.6.1-custom.1（当前） | 内置 1.3.1.1；监听端口 ✓ | 中转 1.3.1.1；一条命令安装，不需要 OpenSSL |
+| 增强版 custom.13 | 内置 1.3.0.2；监听端口 ✓ | 中转 1.3.0.2；一条命令安装，不需要 OpenSSL |
 | 增强版 custom.11–12 | 内置 1.3.0.2 | 中转 1.3.0.2；一条命令安装，不需要 OpenSSL |
 | 增强版 custom.10 | 内置 1.3.0.2 | 中转 1.3.0.2；一条命令安装，需要 OpenSSL 3 |
 | 增强版 custom.9 | 内置 1.3.0.2 | 中转 1.3.0.2；引导脚本加参数行安装 |
 | 增强版 custom.8 | 内置 1.3.0.2；从此版起有监听端口页面 | 中转 1.3.0.1 |
 | 增强版 custom.2–7 | 内置 1.3.0.1；没有监听端口 | — |
-| 官方 hub v1.6.0 | 通信协议相同，指标可以上报；没有 Windows 安装或更新命令，也不接收监听端口数据 | 作为普通 agent 上报；hub 不声明监听端口能力时，agent 不发送这类数据 |
+| 官方 hub v1.6.x | 通信协议相同，指标可以上报；没有 Windows 安装或更新命令，也不接收监听端口数据 | 作为普通 agent 上报；hub 不声明监听端口能力时，agent 不发送这类数据 |
 
 建议 agent 与当前增强版 hub 搭配使用。hub 只内置或中转已发布、已校验的 agent。
 
@@ -102,7 +103,7 @@
 
 三种 agent 的参数相同：`--server`、`--token`、`--interval`、`--iface`，也可以用对应的环境变量。
 统计哪些网卡、上报哪些字段，与上游相同，见
-[上游 README](https://github.com/monitor-probe/agent/blob/v1.3.0/README.md) 和
+[上游 README](https://github.com/monitor-probe/agent/blob/v1.3.1/README.md) 和
 [文档站](https://monitor-document.pages.dev)。Windows 的差异见 [`custom/WINDOWS.md`](custom/WINDOWS.md)。
 
 ## 构建
@@ -148,8 +149,8 @@ cargo test
 
 ## 已知限制
 
-- 目前基于上游 v1.3.0。上游发布新版后，需要重新集成、测试，并发布新的 Windows 版和签名的 Linux 增强版。
-- Linux 增强版 1.3.0.2 的安装程序在结束时打印的状态是安装前的状态，实际安装结果正确。将在下一个 agent 版本修复。
+- 目前基于上游 v1.3.1。上游发布新版后，需要重新集成、测试，并发布新的 Windows 版和签名的 Linux 增强版。
+- 在 systemd 缺少 CAP_SYS_ADMIN 的环境（如无特权容器）中，官方安装脚本从 v1.6.1 起省略三条 seccomp 沙箱指令，Linux 增强版沿用同一规则。
 - 监听端口只是本机观察，不代表公网可达，也不代表不可达。
 - Windows 平台尚未验证的环境见上方表格。
 

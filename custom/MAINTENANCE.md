@@ -10,7 +10,7 @@ What follows is specific to this repository.
 
 | | |
 |---|---|
-| Upstream | monitor-probe/agent; integrated baseline in `custom/UPSTREAM` (v1.3.0) |
+| Upstream | monitor-probe/agent; integrated baseline in `custom/UPSTREAM` (v1.3.1) |
 | Fork adds | `src/windows/` (collector, service, entry point), `.cargo/config.toml` (Windows linking), `src/exposure/` (opt-in exposure collection; `off.rs` in the default build), `src/custom/` (the custom Linux edition, `--features custom-linux`), and a few `cfg` and "Enhanced fork" lines in `src/main.rs` |
 | Releases | Windows: `custom-vX.Y.Z.N` (the executable, `sha256sums.txt`, a build-provenance attestation). Custom Linux edition: `custom-linux-vX.Y.Z.N` (two musl binaries, `install-custom.sh`, two signed manifests, attestations), released in two stages with offline signing: `custom/LINUX.md`. The official Linux agent is never rebuilt or republished. |
 | Version | Windows reports `X.Y.Z.N` with N = `WINDOWS_REVISION` in `src/windows/mod.rs`; the custom Linux edition `X.Y.Z.N` with N = `LINUX_REVISION` in `src/custom/mod.rs`. Each `AGENT_VERSION` must agree with its revision; the release guards and unit tests check it. The two counters are independent. |

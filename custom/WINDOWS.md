@@ -1,15 +1,15 @@
 # Monitor Agent for Windows (enhanced fork)
 
-A native Windows x86-64 build of the official agent v1.3.0. It uses the same
+A native Windows x86-64 build of the official agent (currently v1.3.1). It uses the same
 protocol, TLS, authentication, reconnection, reporting and TCP probing code
 (`src/main.rs`, unchanged apart from choosing the collector and an entry
 point). Windows-specific code lives in `src/windows/`.
 
 | | |
 |---|---|
-| Reported version | `1.3.0.1`: upstream base 1.3.0, Windows build 1 (`WINDOWS_REVISION`) |
-| Cargo version | `1.3.0`, upstream's, unchanged |
-| Release tag | `custom-v1.3.0.1` |
+| Reported version | `1.3.1.1`: upstream base 1.3.1, Windows build 1 (`WINDOWS_REVISION`) |
+| Cargo version | `1.3.1`, upstream's, unchanged |
+| Release tag | `custom-v1.3.1.1` |
 | Release asset | `monitor-agent-x86_64-pc-windows-msvc.exe` (static CRT; no VC++ redistributable needed) |
 | Supported systems | Windows 10 / Windows Server 2016 and later, 64-bit |
 
