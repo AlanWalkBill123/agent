@@ -32,9 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
-        with:
-          components: clippy, rustfmt
+      # The toolchain and its components come from rust-toolchain.toml (upstream).
+      - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -105,9 +104,8 @@ jobs:
           persist-credentials: false
       - id: arch
         run: echo "target=$(uname -m)-unknown-linux-musl" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
-        with:
-          targets: ${{ steps.arch.outputs.target }}
+      # The toolchain and its components come from rust-toolchain.toml (upstream).
+      - run: rustup toolchain install && rustup target add ${{ steps.arch.outputs.target }}
       - run: sudo apt-get update -q && sudo apt-get install -yq musl-tools time
       - name: Throwaway keys and builds
         run: |
@@ -233,9 +231,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
-        with:
-          components: clippy
+      # The toolchain and its components come from rust-toolchain.toml (upstream).
+      - run: rustup toolchain install
       - run: cargo clippy --locked --all-targets -- -D warnings
       # --nocapture: the live test prints every adapter with the rule's verdict.
       - run: cargo test --locked -- --nocapture

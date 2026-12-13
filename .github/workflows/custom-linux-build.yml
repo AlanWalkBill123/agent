@@ -109,9 +109,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12
-        with:
-          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+      # The toolchain comes from rust-toolchain.toml (upstream); cross builds
+      # with it, as upstream's release.yml does.
+      - run: rustup toolchain install && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
       # As upstream's release.yml builds the official agent.
       - run: cargo install --locked cross --version 0.2.5
       - name: Build
