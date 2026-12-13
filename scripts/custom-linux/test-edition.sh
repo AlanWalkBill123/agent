@@ -186,6 +186,9 @@ uid=$(awk '/^Uid:/ { print $2 }' "/proc/$(pidof monitor-agent | cut -d' ' -f1)/s
 [ "$uid" = "$(id -u monitor-agent)" ] || fail "the agent runs as uid $uid"
 [ "$(sed -n 's/^version //p' "$KEEP/current/$NAME-$ARCH.manifest")" = "$V1" ] || fail "release not kept"
 grep -q 'connection to the hub was not seen' "$W/out" || fail "no unconfirmed-connection notice"
+# The closing status shows the machine as it is after the install, not before.
+grep -qx "agent:    $V1 ($EDITION)" "$W/out" || fail "the closing status does not show the installed $V1"
+grep -qx 'exposure: on' "$W/out" || fail "the closing status does not show exposure on"
 pass "fresh install of $V1 through the bootstrap and the embedded official installer; exposure on; runs as monitor-agent; connection reported unconfirmed, not rolled back"
 UNIT_CUSTOM=$(sha256sum "$SVC" | cut -d' ' -f1)
 
@@ -198,6 +201,43 @@ grep -q 'nothing to do' "$W/out" || fail "repeat did not report nothing to do"
 pass "repeated install: nothing changed, no restart"
 expect 0 "dry run" boot source=hub version="$V1" dry-run
 pass "dry run of the same: nothing to do"
+
+# ==== 2b. the official sandbox is required, as the official installer writes it ====
+# The capability test, on crafted /proc/1/status contents.
+sed -n '/^systemd_has_cap_sys_admin() {/,/^}/p' "$KEEP/current/install-custom.sh" |
+	sed "s#/proc/1/status#$W/p1status#" >"$W/capfn.sh"
+grep -q "$W/p1status" "$W/capfn.sh" || fail "systemd_has_cap_sys_admin not found in the installer"
+. "$W/capfn.sh"
+cap_case() { # cap_case WANT CAPBND CAPEFF
+	printf 'Name:\tsystemd\nCapEff:\t%s\nCapBnd:\t%s\n' "$3" "$2" >"$W/p1status"
+	if systemd_has_cap_sys_admin; then got=yes; else got=no; fi
+	[ "$got" = "$1" ] || fail "CAP_SYS_ADMIN test: CapBnd $2 CapEff $3 gave $got"
+}
+cap_case yes 000001ffffffffff 000001ffffffffff
+cap_case yes 200000 200000
+cap_case no 000001ffffdfffff 000001ffffffffff
+cap_case no 000001ffffffffff 0000000000000000
+cap_case no 000001ffffffffff zz
+cap_case no 000001ffffffffff 00000000000000000
+rm -f "$W/p1status"
+systemd_has_cap_sys_admin && fail "an unreadable status counts as CAP_SYS_ADMIN"
+pass "CAP_SYS_ADMIN test: bounding and effective sets, bit 21, malformed and unreadable status"
+if [ "$INIT" = systemd ]; then
+	cp -p "$SVC" "$W/unit.saved"
+	sed -i '/^NoNewPrivileges=yes$/d' "$SVC"
+	refused "a unit without NoNewPrivileges=" boot source=hub version="$V1"
+	cp -p "$W/unit.saved" "$SVC"
+	sed -i '/^PrivateDevices=yes$/d' "$SVC"
+	sed -i "s#$W/p1status#/proc/1/status#" "$W/capfn.sh"
+	. "$W/capfn.sh"
+	if systemd_has_cap_sys_admin; then
+		refused "a unit without PrivateDevices= where systemd holds CAP_SYS_ADMIN" boot source=hub version="$V1"
+	else
+		expect 0 "a unit without PrivateDevices= where systemd lacks CAP_SYS_ADMIN" boot source=hub version="$V1"
+		pass "without CAP_SYS_ADMIN for systemd, a unit without PrivateDevices= (as the official installer writes it there) is accepted"
+	fi
+	cp -p "$W/unit.saved" "$SVC"
+fi
 
 # ==== 3. custom -> official through the 「Linux」 tab's command ====
 CORE=$(env_core)

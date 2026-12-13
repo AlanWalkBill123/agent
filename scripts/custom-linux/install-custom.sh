@@ -78,7 +78,7 @@ say() { echo "install-custom: $*"; }
 # The hub's install.sh, byte for byte. Run only for a fresh install, or where
 # the node token, interval or interfaces change, always with --binary and the
 # custom binary verified above it.
-OFFICIAL_INSTALL_SHA256="531df08d433bd4d25fa6dc6d481d3adb50e64ca651b1aa4c7f795295733cd07d"
+OFFICIAL_INSTALL_SHA256="ac895c9eaa4d4d93bda42b115fe47a3e1a8a4ab77a89d725074da9d7f5fc8d9d"
 official_installer() {
 	cat <<'MONITOR_OFFICIAL_INSTALL_SH'
 #!/bin/sh
@@ -513,6 +513,32 @@ ENV
 	[ -z "$IFACE" ] || printf 'MONITOR_IFACE=%s\n' "$IFACE" >>"$STAGE/agent.env"
 )
 
+# Whether systemd holds CAP_SYS_ADMIN, which installing the unit's seccomp
+# filters under User= requires: a container that left the capability out of
+# its bounding set (rootless Podman, LXC without it) fails the unit at step USER
+# with 217/USER and "Failed to keep CAP_SYS_ADMIN". PID 1 is read rather than
+# this shell, whose sets may hold more (entered with nsenter) or less (run from
+# a restricted service) than systemd's. Both CapBnd and CapEff must carry bit
+# 21, 0x200000, which lies in the low 32 bits, so only their last eight hex
+# digits are matched. An unreadable status counts as absent: the unit then
+# starts with less sandboxing instead of not starting.
+has_cap_sys_admin() {
+	for cap_set in CapBnd CapEff; do
+		cap_bits=$(sed -n "s/^$cap_set:[[:space:]]*//p" /proc/1/status 2>/dev/null | tr -d '[:space:]')
+		[ -n "$cap_bits" ] || return 1
+		# Anything but 1-16 hex digits is not a capability mask.
+		case "$cap_bits" in
+		*[!0-9a-fA-F]* | ?????????????????*) return 1 ;;
+		esac
+		while [ ${#cap_bits} -lt 8 ]; do cap_bits=0$cap_bits; done
+		# Bit 21 is 0x2 of the third digit of the low eight; 2367abef carry it.
+		case "${cap_bits#"${cap_bits%????????}"}" in
+		??[2367abefABEF]?????) ;;
+		*) return 1 ;;
+		esac
+	done
+}
+
 # The service definition is staged beside its final name for the reason the
 # files above are: /etc commonly shares a disk with $ROOT.
 if [ "$INIT" = openrc ]; then
@@ -546,8 +572,15 @@ start_pre() {
 RC
 else
 	SERVICE_FILE="$UNIT_FILE"
+	SECCOMP=""
+	if has_cap_sys_admin; then
+		SECCOMP=1
+	else
+		echo "warning: /proc/1/status shows no CAP_SYS_ADMIN for systemd, or could not be read; the unit leaves out RestrictSUIDSGID=, PrivateDevices= and RestrictAddressFamilies=" >&2
+	fi
 	SERVICE_NEW=$(mktemp "$UNIT_FILE.install-XXXXXX")
-	cat >"$SERVICE_NEW" <<UNIT
+	{
+		cat <<UNIT
 [Unit]
 Description=monitor agent
 After=network-online.target
@@ -563,13 +596,19 @@ RestartSec=5
 # created, as in an LXC container without nesting, systemd skips ProtectSystem=
 # and the other mount sandboxing for a unit with a static User=, but refuses to
 # start one with DynamicUser= and exits 226/NAMESPACE. DynamicUser= also implied
-# RestrictSUIDSGID=, which is therefore stated below.
+# RestrictSUIDSGID=, which is therefore stated below where systemd can apply it.
+#
+# RestrictSUIDSGID=, PrivateDevices= and RestrictAddressFamilies= each install
+# a seccomp filter (PrivateDevices= also mounts a private /dev), so they are
+# written only where systemd holds CAP_SYS_ADMIN (has_cap_sys_admin). The mount
+# sandboxing below needs no capability: where unshare() fails, systemd runs the
+# unit without it.
 User=monitor-agent
 NoNewPrivileges=yes
+UNIT
+		if [ -n "$SECCOMP" ]; then
+			cat <<'UNIT'
 RestrictSUIDSGID=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
 PrivateDevices=yes
 # AF_NETLINK is how getifaddrs(3) obtains this host's own addresses from the
 # kernel; without it the agent reports none. AF_UNIX is what if_nametoindex(3)
@@ -577,11 +616,18 @@ PrivateDevices=yes
 # musl skips that nameserver, and when it is the only one every lookup fails
 # with "Try again".
 RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+UNIT
+		fi
+		cat <<'UNIT'
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 MemoryMax=64M
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+	} >"$SERVICE_NEW"
 	chmod 0644 "$SERVICE_NEW"
 fi
 
@@ -884,14 +930,40 @@ set_exposure() {
 	mv -f "$NEW" "$ENV_FILE"
 }
 
+# Whether systemd (PID 1) holds CAP_SYS_ADMIN in both its bounding and
+# effective sets: the official installer's own test (install.sh,
+# has_cap_sys_admin, upstream v1.6.1), restated here because the embedded copy
+# is data, not code this script calls. Without it, as in an unprivileged
+# container, the official unit leaves out its seccomp directives
+# (PrivateDevices= among them). An unreadable status counts as absent, as there.
+systemd_has_cap_sys_admin() {
+	for cap_set in CapBnd CapEff; do
+		cap_bits=$(sed -n "s/^$cap_set:[[:space:]]*//p" /proc/1/status 2>/dev/null | tr -d '[:space:]')
+		[ -n "$cap_bits" ] || return 1
+		case "$cap_bits" in
+		*[!0-9a-fA-F]* | ?????????????????*) return 1 ;;
+		esac
+		while [ ${#cap_bits} -lt 8 ]; do cap_bits=0$cap_bits; done
+		case "${cap_bits#"${cap_bits%????????}"}" in
+		??[2367abefABEF]?????) ;;
+		*) return 1 ;;
+		esac
+	done
+}
+
 # The sandbox the official installer wrote must be there: this edition is never
-# run as root or with fewer restrictions.
+# run as root or with fewer restrictions than the official agent on the same
+# machine. PrivateDevices= is required wherever the official installer writes
+# it, that is wherever systemd holds CAP_SYS_ADMIN.
 check_hardening() {
 	case "$INIT" in
 	systemd)
-		for line in User=monitor-agent NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateDevices=yes; do
+		for line in User=monitor-agent NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes; do
 			grep -qx "$line" "$UNIT_FILE" || return 1
-		done ;;
+		done
+		if systemd_has_cap_sys_admin; then
+			grep -qx PrivateDevices=yes "$UNIT_FILE" || return 1
+		fi ;;
 	openrc) grep -qx 'command_user="monitor-agent"' "$RC_FILE" || return 1 ;;
 	esac
 	return 0
@@ -1276,6 +1348,8 @@ fi
 rm -rf "$TXN"
 
 say "monitor-agent $NEW_VERSION ($EDITION_EXPECTED) installed"
+# The state as it is now, not as it was read before the change.
+detect
 status
 if ! connected_since "$T0" "$N0"; then
 	say "the agent runs, but its connection to the hub was not seen within ${CONNECT_WAIT}s; check the panel, and the service log if it stays offline (not rolled back)"
