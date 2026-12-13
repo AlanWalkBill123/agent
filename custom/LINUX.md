@@ -16,7 +16,7 @@ before.
 | Signed by | upstream's `AGENT_SIGNING_KEY` over the binary | the owner's offline Ed25519 key over a manifest |
 | Verified by | the hub, before relaying | the node itself, before installing |
 | Hub route | `/agent/{arch}` | `/agent/custom/<file>` (pinned relay, optional) |
-| Installed by | `curl <hub>/install.sh \| sh` (the panel's 「Linux」 tab) | the owner's bootstrap, then `install-custom.sh` from the verified release (the 「Linux 增强版」 tab) |
+| Installed by | `curl <hub>/install.sh \| sh` (the panel's 「Linux」 tab) | the hub's one command (the 「Linux 增强版」 tab), or the owner's own bootstrap (独立可信安装); then `install-custom.sh` from the verified release |
 | Service | `monitor-agent`, user `monitor-agent`, the unit `install.sh` writes | the same service, user, unit and sandbox, untouched |
 
 The default build of this repository (`cargo build`, no features) is
@@ -104,7 +104,33 @@ node ──verifies──► signature with a key it already has, then every fil
   (`/agent/custom/<file>`, refusing anything but the release pinned in
   `custom-linux-agent.pin`), but a node accepts only what its own keys
   verify. A compromised hub can withhold a release; it cannot make a node
-  install one. The custom path never runs `curl <hub> | sh`.
+  install one -- except through the one command below, which trusts the hub
+  for a first install exactly as the official `install.sh` does. The
+  independent bootstrap and every update run only what the node's own
+  keys have verified.
+
+## Two ways to install
+
+| | One command (default, hub custom.10 and later) | Independent bootstrap (独立可信安装) |
+|---|---|---|
+| Where | the 「Linux 增强版」 tab's command | the owner's saved bootstrap, with the tab's data line |
+| What runs first | the hub's `oneclick.sh`, rendered with the release pinned in the hub and checked against the SHA-256 in the command | the bootstrap the owner saved and verified once |
+| Trust anchor for a first install | the pinned manifest SHA-256 the hub states (the hub is trusted, as for `install.sh`) | the public keys in the owner's bootstrap |
+| On a machine that already runs Linux 增强版 | the installed agent verifies the release first; the hub cannot overrule it | the same |
+| Needs | curl and standard tools; **no OpenSSL** (hub custom.11 and later; custom.10 needed OpenSSL 3) | curl, sha256sum, **OpenSSL 3** |
+| Version | only the hub's pinned version | any published version (`version=`) |
+
+The one command checks, in order, each step only after the previous one
+passed: the line; a root-only staging directory under `/opt/monitor`; the
+download (hub relay or GitHub); the manifest against the pinned SHA-256, its
+layout and both files; an installed Linux 增强版 agent's own `verify-release`;
+the downloaded agent's `verify-release` (signature with the release's keys);
+then the downloaded installer with `--first-install --manifest-sha256`, which
+checks everything again. The hub side is described in the hub repository,
+`custom/MAINTENANCE.md`, "One command". A newer release than the pin is
+reached with the update command, which the installed agent verifies.
+
+The rest of this section describes the independent bootstrap.
 
 ## Linux 增强版引导脚本
 
@@ -122,7 +148,7 @@ Record its SHA-256 next to them; custom-ci prints it, and every release's
 notes name it. It changes only when the keys rotate or the bootstrap itself
 is revised (`bootstrap 1` in its first line).
 
-**Using it.** The panel's 「Linux 增强版」 tab shows one line:
+**Using it.** The panel's 「Linux 增强版」 tab shows the data line under 独立可信安装 (collapsed):
 
 ```
 monitor-enhanced server=https://hub.example.com token=<token> source=hub version=1.3.0.2 [interval=N] [iface=LIST]
@@ -229,7 +255,7 @@ machine and run the installer with `--first-install --manifest-sha256 <hex>`
 
 One installation command per edition; what it does depends on the machine:
 
-| On the machine | 「Linux」 tab (official `install.sh`) | 「Linux 增强版」 tab (bootstrap + line) |
+| On the machine | 「Linux」 tab (official `install.sh`) | 「Linux 增强版」 tab (one command, or bootstrap + line) |
 |---|---|---|
 | no agent | installs the official agent | installs Linux 增强版, collection **on** |
 | official agent | reinstalls or updates it | replaces it with Linux 增强版, collection **on** |
@@ -296,6 +322,15 @@ either way the signature and every file are verified.
 - **Order.** Nothing is executed before its signature and hashes are checked
   (by the bootstrap and again by the installer for a first install; by the
   installed agent for an update).
+- **The official sandbox, unchanged.** Before changing an installed agent,
+  the unit must carry `User=monitor-agent`, `NoNewPrivileges=yes`,
+  `ProtectSystem=strict` and `ProtectHome=yes`, and `PrivateDevices=yes`
+  wherever systemd holds CAP_SYS_ADMIN. Since upstream v1.6.1 the official
+  `install.sh` leaves its seccomp directives (`RestrictSUIDSGID=`,
+  `PrivateDevices=`, `RestrictAddressFamilies=`) out where systemd lacks
+  that capability, as in unprivileged containers; the installer applies the
+  same test, so it never asks for more than the official agent gets, nor
+  accepts less.
 - **One run at a time.** A lock (`/run/monitor-agent-custom.lock`); a lock
   left by a run that died is taken over.
 - **Interrupted runs.** Before stopping the agent the installer saves the
