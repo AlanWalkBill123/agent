@@ -27,6 +27,13 @@ use windows_sys::Win32::System::Services::{
 
 use crate::{collect, Args};
 
+// Upstream's dependencies that only its Linux collector uses (`src/collect.rs`).
+// Upstream denies unused dependencies (Cargo.toml, `[lints.cargo]`, from
+// v1.3.1); naming them here keeps the Windows build within that rule without
+// editing upstream's dependency list. Nothing of either is linked in.
+use if_addrs as _;
+use rustix as _;
+
 /// The version this build reports to the hub: the upstream agent it is based
 /// on, then the Windows build's own revision. Digits and dots only, so the
 /// hub's version comparison orders it (`1.3.0.1` after `1.3.0`, before
