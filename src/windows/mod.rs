@@ -31,8 +31,8 @@ use crate::{collect, Args};
 /// on, then the Windows build's own revision. Digits and dots only, so the
 /// hub's version comparison orders it (`1.3.0.1` after `1.3.0`, before
 /// `1.3.1`). Cargo.toml keeps upstream's SemVer.
-pub const WINDOWS_REVISION: &str = "2";
-pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "2");
+pub const WINDOWS_REVISION: &str = "1";
+pub const AGENT_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), ".", "1");
 
 pub const SERVICE_NAME: &str = "monitor-agent";
 
