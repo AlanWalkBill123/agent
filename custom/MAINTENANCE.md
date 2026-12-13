@@ -78,6 +78,23 @@ publication happens without you.
    has integrated that upstream `install.sh` (the embedded copy must be what
    the hub ships). Write `custom/notes/custom-linux-vX.Y.Z.1.md`, review, and
    merge (`--ff-only`).
+
+   **Which hub the warning compares with.** custom-ci's check "the embedded
+   official installer differs from the hub's install.sh" reads `install.sh`
+   from the hub's **`custom` branch**, once per architecture job (so it
+   appears twice). While the hub's upstream integration is still on its sync
+   branch, `custom` holds the old upstream installer, and an agent that has
+   already embedded the new one warns until the hub is merged. That is the
+   expected order (agent first, then the hub with the new pins): compare the
+   embedded copy with the hub **candidate's** `install.sh` instead, and never
+   re-embed the old one. Example, 2026-12-13: embedded `ac895c9e…` (upstream
+   v1.6.1, byte-identical to the hub candidate `sync/v1.6.1-v1.3.1`); hub
+   `custom` still `531df08d…` (v1.6.0).
+   ```sh
+   awk "/^\tcat <<'MONITOR_OFFICIAL_INSTALL_SH'/{f=1;next} /^MONITOR_OFFICIAL_INSTALL_SH\$/{f=0} f" \
+     scripts/custom-linux/install-custom.sh | sha256sum
+   git -C ../monitor show origin/<hub candidate branch>:install.sh | sha256sum
+   ```
 6. **Build both architectures:** Actions → `custom-linux-build` (current key).
 7. **Sign offline** with your own signing script (KEY-CEREMONY §6.2):
    only the two manifests go to the signing machine, only the two signatures
